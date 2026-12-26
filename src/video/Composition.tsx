@@ -1,0 +1,334 @@
+import React from 'react';
+import {AbsoluteFill, Easing, Img, Sequence, interpolate, spring, useCurrentFrame} from 'remotion';
+import {Audio, Video} from '@remotion/media';
+import {FPS, HEIGHT, WIDTH, type AudioItem, type Overlay, type ResolvedAsset, type Scene, type Timeline} from '../lib/schema';
+import {buildCaptions, countTo, layout, type Placed} from '../lib/timing';
+
+// The web renderer supports a subset of CSS. Avoid filters (not in Safari) and pseudo-elements here.
+export const FONTS = {
+  anton: {fontFamily: 'Anton', fontWeight: 400, scale: 1, lineHeight: 1.18},
+  bebas: {fontFamily: 'Bebas Neue', fontWeight: 400, scale: 1.18, lineHeight: 1.02},
+  inter: {fontFamily: 'Inter', fontWeight: 800, scale: 0.84, lineHeight: 1.15},
+} as const;
+
+type Theme = Timeline['theme'];
+export type CompProps = {timeline: Timeline; assets: Record<string, ResolvedAsset>};
+
+const SIDE = 80;
+const clamp = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
+const shadow = '0px 4px 18px rgba(0,0,0,0.55)';
+
+const Rich: React.FC<{text: string; accent: string}> = ({text, accent}) => (
+  <>
+    {text.split(/(\*\*[^*]+\*\*)/g).filter(Boolean).map((part, i) =>
+      part.startsWith('**') && part.endsWith('**') && part.length > 4 ? (
+        <span key={i} style={{color: accent}}>{part.slice(2, -2)}</span>
+      ) : (
+        <span key={i}>{part}</span>
+      ),
+    )}
+  </>
+);
+
+const isLight = (hex: string) => {
+  const n = parseInt(hex.slice(1), 16);
+  return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 140;
+};
+
+const OverlayView: React.FC<{o: Overlay; theme: Theme; sceneFrames: number; instant: boolean}> = ({o, theme, sceneFrames, instant}) => {
+  const frame = useCurrentFrame();
+  const from = Math.round(o.at * FPS);
+  const end = o.duration === undefined ? sceneFrames : Math.min(sceneFrames, from + Math.round(o.duration * FPS));
+  const local = frame - from;
+  const visible = frame >= from && frame < end;
+  const font = FONTS[theme.font];
+  const f = {fontFamily: font.fontFamily, fontWeight: font.fontWeight};
+  const enter = spring({frame: Math.max(0, local), fps: FPS, config: {damping: 16, stiffness: 170}, durationInFrames: 18});
+  // The opening frame is the video's cover on most feeds, so its text is visible from frame 0.
+  const fadeIn = instant && from === 0 ? 1 : interpolate(local, [0, 5], [0, 1], clamp);
+  // Only fade out when the overlay leaves before its scene does.
+  const fadeOut = end < sceneFrames ? interpolate(frame, [end - 5, end], [1, 0], clamp) : 1;
+  const anim = o.type === 'text' ? o.animation : o.type === 'lowerThird' ? 'slide' : 'pop';
+  const wrap: React.CSSProperties = {
+    opacity: visible ? (anim === 'none' ? 1 : fadeIn * fadeOut) : 0,
+    transform: anim === 'pop' ? `scale(${0.82 + 0.18 * enter})` : anim === 'slide' ? `translateY(${(1 - enter) * 70}px)` : undefined,
+    maxWidth: WIDTH - SIDE * 2,
+  };
+
+  if (o.type === 'text') {
+    const size = {s: 48, m: 68, l: 96, xl: 136}[o.size] * font.scale;
+    return (
+      <div style={wrap}>
+        <div
+          style={{
+            ...f,
+            fontSize: size,
+            lineHeight: font.lineHeight,
+            color: theme.text,
+            textAlign: 'center',
+            whiteSpace: 'pre-wrap',
+            ...(o.style === 'box'
+              ? {backgroundColor: 'rgba(0,0,0,0.78)', padding: `${size * 0.22}px ${size * 0.42}px`, borderRadius: 20}
+              : {textShadow: shadow}),
+            ...(o.style === 'outline' ? {WebkitTextStroke: `${Math.round(size * 0.12)}px #000000`, paintOrder: 'stroke fill'} : {}),
+          }}
+        >
+          <Rich text={o.text} accent={theme.accent} />
+        </div>
+      </div>
+    );
+  }
+
+  if (o.type === 'stat') {
+    const p = o.countUp ? interpolate(local, [0, 24], [0, 1], {...clamp, easing: Easing.out(Easing.cubic)}) : 1;
+    const size = Math.min(360, 1500 / Math.max(3, o.value.length)) * font.scale;
+    return (
+      <div style={{...wrap, display: 'flex', flexDirection: 'column', alignItems: 'center'}}>
+        <div style={{...f, fontSize: size, lineHeight: 1.1, color: theme.accent, textShadow: shadow, whiteSpace: 'nowrap'}}>{countTo(o.value, p)}</div>
+        {o.label ? <div style={{...f, fontSize: 62 * font.scale, lineHeight: font.lineHeight, color: theme.text, textAlign: 'center', textShadow: shadow}}>{o.label}</div> : null}
+      </div>
+    );
+  }
+
+  if (o.type === 'statCard') {
+    return (
+      <div style={{...wrap, width: WIDTH - SIDE * 2, backgroundColor: 'rgba(8,12,14,0.86)', borderRadius: 32, overflow: 'hidden'}}>
+        <div style={{backgroundColor: theme.accent, padding: '34px 48px'}}>
+          <div style={{...f, fontSize: 78 * font.scale, lineHeight: font.lineHeight, color: isLight(theme.accent) ? '#0B0F12' : '#FFFFFF'}}>{o.title}</div>
+          {o.subtitle ? <div style={{fontFamily: 'Inter', fontWeight: 600, fontSize: 38, lineHeight: 1.3, color: isLight(theme.accent) ? '#0B0F12' : '#FFFFFF'}}>{o.subtitle}</div> : null}
+        </div>
+        <div style={{padding: '14px 48px 26px'}}>
+          {o.rows.map((row, i) => {
+            const p = interpolate(local, [6 + i * 5, 14 + i * 5], [0, 1], clamp);
+            return (
+              <div key={i} style={{opacity: p, transform: `translateX(${(1 - p) * -40}px)`, display: 'flex', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: '18px 0px', borderTop: i ? '2px solid rgba(255,255,255,0.16)' : '0px solid transparent'}}>
+                <div style={{fontFamily: 'Inter', fontWeight: 600, fontSize: 46, lineHeight: 1.2, color: '#D5DBDE'}}>{row.label}</div>
+                <div style={{...f, fontSize: 84 * font.scale, lineHeight: 1.15, color: '#FFFFFF', whiteSpace: 'nowrap'}}>{row.value}</div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{...wrap, width: WIDTH - SIDE * 2, display: 'flex', flexDirection: 'row'}}>
+      <div style={{width: 14, backgroundColor: theme.accent}} />
+      <div style={{backgroundColor: 'rgba(8,12,14,0.84)', padding: '22px 40px 24px 30px'}}>
+        <div style={{...f, fontSize: 66 * font.scale, lineHeight: font.lineHeight, color: '#FFFFFF'}}>{o.title}</div>
+        {o.detail ? <div style={{fontFamily: 'Inter', fontWeight: 600, fontSize: 38, lineHeight: 1.3, color: '#D5DBDE'}}>{o.detail}</div> : null}
+      </div>
+    </div>
+  );
+};
+
+/** Overlays that share a position and overlap in time are stacked, so they never cover each other. */
+const clusters = (list: Overlay[], sceneLen: number) => {
+  const out: {pos: string; start: number; end: number; items: Overlay[]}[] = [];
+  for (const o of [...list].sort((a, b) => a.at - b.at)) {
+    const pos = o.type === 'lowerThird' ? 'bottom' : o.position;
+    const end = o.duration === undefined ? sceneLen : Math.min(sceneLen, o.at + o.duration);
+    const hit = out.find((c) => c.pos === pos && o.at < c.end - 0.01);
+    if (hit) {
+      hit.items.push(o);
+      hit.end = Math.max(hit.end, end);
+    } else out.push({pos, start: o.at, end, items: [o]});
+  }
+  return out;
+};
+
+const Overlays: React.FC<{scene: Scene; frames: number; theme: Theme; captionPos: string | null; first: boolean}> = ({scene, frames, theme, captionPos, first}) => {
+  const frame = useCurrentFrame();
+  return (
+    <>
+      {clusters(scene.overlays, frames / FPS).map((c, i) => {
+        if (frame < Math.round(c.start * FPS) || frame >= Math.round(c.end * FPS)) return null;
+        const pad = c.pos === captionPos ? 210 : 0;
+        return (
+          <AbsoluteFill
+            key={i}
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: c.pos === 'top' ? 'flex-start' : c.pos === 'bottom' ? 'flex-end' : 'center',
+              paddingTop: c.pos === 'top' ? 230 + pad : 0,
+              paddingBottom: c.pos === 'bottom' ? 400 + pad : c.pos === 'center' ? pad : 0,
+              gap: 34,
+            }}
+          >
+            {c.items.map((o, j) => <OverlayView key={j} o={o} theme={theme} sceneFrames={frames} instant={first} />)}
+          </AbsoluteFill>
+        );
+      })}
+    </>
+  );
+};
+
+const motionStyle = (s: Extract<Scene, {type: 'video' | 'image'}>, p: number): string => {
+  const a = s.motionAmount;
+  const shift = (a / 2) * 100 * (1 - 2 * p);
+  switch (s.motion) {
+    case 'zoomIn': return `scale(${1 + a * p})`;
+    case 'zoomOut': return `scale(${1 + a * (1 - p)})`;
+    case 'panLeft': return `translateX(${shift}%) scale(${1 + a})`;
+    case 'panRight': return `translateX(${-shift}%) scale(${1 + a})`;
+    case 'panUp': return `translateY(${shift}%) scale(${1 + a})`;
+    case 'panDown': return `translateY(${-shift}%) scale(${1 + a})`;
+    default: return 'scale(1)';
+  }
+};
+
+const Placeholder: React.FC<{text: string}> = ({text}) => (
+  <AbsoluteFill style={{backgroundColor: '#24302B', display: 'flex', alignItems: 'center', justifyContent: 'center'}}>
+    <div style={{width: 760, border: '4px dashed #7F978B', borderRadius: 28, padding: '60px 50px', fontFamily: 'Inter', fontWeight: 600, fontSize: 46, lineHeight: 1.35, color: '#C9D6CF', textAlign: 'center'}}>{text}</div>
+  </AbsoluteFill>
+);
+
+const MediaView: React.FC<{scene: Extract<Scene, {type: 'video' | 'image'}>; asset?: ResolvedAsset; frames: number}> = ({scene, asset, frames}) => {
+  const frame = useCurrentFrame();
+  if (!asset?.url) return <Placeholder text={scene.placeholder || (scene.asset ? `Missing: ${scene.asset}` : 'Add a photo or clip')} />;
+  const p = frames > 1 ? frame / (frames - 1) : 0;
+  const position = `${scene.focusX * 100}% ${scene.focusY * 100}%`;
+  const box: React.CSSProperties = {width: WIDTH, height: HEIGHT, objectFit: scene.fit, objectPosition: position};
+  return (
+    <AbsoluteFill style={{overflow: 'hidden', backgroundColor: '#000000'}}>
+      {scene.fit === 'contain' && asset.thumb ? (
+        <AbsoluteFill>
+          <Img src={asset.thumb} style={{width: WIDTH, height: HEIGHT, objectFit: 'cover'}} />
+          <AbsoluteFill style={{backgroundColor: 'rgba(0,0,0,0.45)'}} />
+        </AbsoluteFill>
+      ) : null}
+      <AbsoluteFill style={{transform: motionStyle(scene, p), transformOrigin: position}}>
+        {scene.type === 'image' ? (
+          <Img src={asset.url} style={box} />
+        ) : (
+          <Video
+            src={asset.url}
+            trimBefore={Math.round(scene.in * FPS)}
+            playbackRate={scene.speed}
+            preservePitch={scene.speed !== 1}
+            volume={scene.volume}
+            muted={scene.volume === 0 || !asset.hasAudio}
+            objectFit={scene.fit}
+            style={{width: WIDTH, height: HEIGHT, objectPosition: position}}
+            // Shrink 4K frames as they decode, so long clips don't exhaust phone memory.
+            maxCanvasSinkFrameSize={scene.fit === 'cover' ? {height: Math.min(HEIGHT, asset.height)} : {width: Math.min(WIDTH, asset.width)}}
+            disallowFallbackToOffthreadVideo
+          />
+        )}
+      </AbsoluteFill>
+      {scene.dim > 0 ? <AbsoluteFill style={{backgroundColor: `rgba(0,0,0,${scene.dim})`}} /> : null}
+    </AbsoluteFill>
+  );
+};
+
+const SceneView: React.FC<{placed: Placed; assets: Record<string, ResolvedAsset>; theme: Theme; captionPos: string | null; first: boolean}> = ({placed, assets, theme, captionPos, first}) => {
+  const {scene, frames} = placed;
+  const frame = useCurrentFrame();
+  const n = Math.min(9, Math.max(1, Math.floor(frames / 2)));
+  const p = interpolate(frame, [0, n], [0, 1], {...clamp, easing: Easing.out(Easing.cubic)});
+  const t = scene.transition;
+  return (
+    <AbsoluteFill
+      style={{
+        opacity: t === 'fade' || t === 'zoom' ? p : 1,
+        transform: t === 'slide' ? `translateY(${(1 - p) * HEIGHT}px)` : t === 'zoom' ? `scale(${1.25 - 0.25 * p})` : undefined,
+      }}
+    >
+      {scene.type === 'card' ? (
+        <AbsoluteFill
+          style={
+            scene.background2
+              ? {backgroundImage: `linear-gradient(160deg, ${scene.background ?? theme.background}, ${scene.background2})`}
+              : {backgroundColor: scene.background ?? theme.background}
+          }
+        />
+      ) : (
+        <MediaView scene={scene} asset={scene.asset ? assets[scene.asset] : undefined} frames={frames} />
+      )}
+      <Overlays scene={scene} frames={frames} theme={theme} captionPos={captionPos} first={first} />
+      {t === 'flash' && p < 1 ? <AbsoluteFill style={{backgroundColor: `rgba(255,255,255,${1 - p})`}} /> : null}
+    </AbsoluteFill>
+  );
+};
+
+const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}.%]/gu, '').replace(/\.$/, '');
+
+const Captions: React.FC<CompProps> = ({timeline, assets}) => {
+  const frame = useCurrentFrame();
+  const {captions: c, theme} = timeline;
+  const cues = React.useMemo(() => buildCaptions(timeline, assets), [timeline, assets]);
+  const hot = React.useMemo(() => new Set(c.highlight.flatMap((h) => h.split(/\s+/)).map(norm).filter(Boolean)), [c.highlight]);
+  const cue = cues.find((q) => frame >= Math.round(q.start * FPS) && frame < Math.round(q.end * FPS));
+  if (!cue) return null;
+  const font = c.style === 'clean' ? FONTS.inter : FONTS[theme.font];
+  const size = (c.style === 'bold' ? 88 : c.style === 'box' ? 64 : 56) * font.scale;
+  const pop = c.style === 'bold' ? interpolate(frame - Math.round(cue.start * FPS), [0, 4], [0.9, 1], clamp) : 1;
+  return (
+    <AbsoluteFill
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: c.position === 'top' ? 'flex-start' : c.position === 'bottom' ? 'flex-end' : 'center',
+        paddingTop: c.position === 'top' ? 230 : c.position === 'center' ? 500 : 0,
+        paddingBottom: c.position === 'bottom' ? 400 : 0,
+      }}
+    >
+      <div
+        style={{
+          maxWidth: WIDTH - SIDE * 2,
+          transform: `scale(${pop})`,
+          fontFamily: font.fontFamily,
+          fontWeight: font.fontWeight,
+          fontSize: size,
+          lineHeight: font.lineHeight,
+          textAlign: 'center',
+          color: theme.text,
+          ...(c.style === 'box' ? {backgroundColor: 'rgba(0,0,0,0.8)', padding: '14px 32px', borderRadius: 16} : {textShadow: shadow}),
+          ...(c.style === 'bold' ? {WebkitTextStroke: '10px #000000', paintOrder: 'stroke fill'} : {}),
+        }}
+      >
+        {cue.text.replace(/\*\*/g, '').split(' ').map((w, i) => (
+          <span key={i} style={{color: hot.has(norm(w)) ? theme.accent : theme.text}}>{(i ? ' ' : '') + w}</span>
+        ))}
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+const Track: React.FC<{a: AudioItem; asset: ResolvedAsset; total: number}> = ({a, asset, total}) => {
+  const from = Math.round(a.start * FPS);
+  const len = Math.round(((a.out ?? asset.duration) - a.in) * FPS);
+  const frames = Math.min(total - from, a.loop ? total - from : len);
+  if (frames < 1) return null;
+  const volume = (f: number) => {
+    const i = a.fadeIn > 0 ? Math.min(1, f / (a.fadeIn * FPS)) : 1;
+    const o = a.fadeOut > 0 ? Math.min(1, (frames - f) / (a.fadeOut * FPS)) : 1;
+    return a.volume * Math.max(0, Math.min(i, o));
+  };
+  return (
+    <Sequence from={from} durationInFrames={frames} layout="none">
+      <Audio src={asset.url} trimBefore={Math.round(a.in * FPS)} volume={volume} loop={a.loop} loopVolumeCurveBehavior="extend" />
+    </Sequence>
+  );
+};
+
+export const Short: React.FC<CompProps> = ({timeline, assets}) => {
+  const {placed, frames} = React.useMemo(() => layout(timeline), [timeline]);
+  const cues = React.useMemo(() => buildCaptions(timeline, assets), [timeline, assets]);
+  const captioned = (p: Placed) => cues.some((c) => c.start * FPS < p.from + p.frames && c.end * FPS > p.from);
+  return (
+    <AbsoluteFill style={{backgroundColor: timeline.theme.background, overflow: 'hidden'}}>
+      {placed.map((p, i) => (
+        <Sequence key={p.scene.id} from={p.from} durationInFrames={p.frames} premountFor={i ? FPS : 0}>
+          <SceneView placed={p} assets={assets} theme={timeline.theme} captionPos={captioned(p) ? timeline.captions.position : null} first={i === 0} />
+        </Sequence>
+      ))}
+      {timeline.audio.map((a, i) => (assets[a.asset]?.url ? <Track key={i} a={a} asset={assets[a.asset]} total={frames} /> : null))}
+      <Captions timeline={timeline} assets={assets} />
+    </AbsoluteFill>
+  );
+};
