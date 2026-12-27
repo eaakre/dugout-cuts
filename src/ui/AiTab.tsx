@@ -14,6 +14,7 @@ type Props = {
   keepBrand: (t: Timeline) => Timeline;
   notify: (n: {text: string; bad?: boolean}) => void;
   onApplied: () => void;
+  scriptFirst: boolean;
 };
 
 const copy = async (text: string) => {
@@ -31,11 +32,11 @@ const copy = async (text: string) => {
   }
 };
 
-export const AiTab: React.FC<Props> = ({project, assets, patch, setTimeline, keepBrand, notify, onApplied}) => {
+export const AiTab: React.FC<Props> = ({project, assets, patch, setTimeline, keepBrand, notify, onApplied, scriptFirst}) => {
   const [reply, setReply] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const [copied, setCopied] = useState('');
-  const [showScript, setShowScript] = useState(!!project.script);
+  const [showScript, setShowScript] = useState(scriptFirst || !!project.script);
   const {request, script, timeline} = project;
   const prompt = () => buildPrompt({request, script, timeline, assets: project.assets});
 

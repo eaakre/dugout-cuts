@@ -1,6 +1,7 @@
 import {useState} from 'react';
 import type {AssetMeta, Drawing, Overlay, ResolvedAsset, Scene, Timeline} from '../lib/schema';
 import {isBrandScene} from '../lib/brand';
+import {sceneForAsset} from '../lib/clips';
 import {freezeAt} from '../lib/freeze';
 import {ColorField} from './ColorField';
 import type {PreviewHandle} from './Preview';
@@ -77,13 +78,7 @@ export const ScenesTab: React.FC<Props> = ({timeline, assets, setTimeline, addFi
     };
   };
   const base = () => ({id: newId(), transition: 'cut' as const, overlays: [], drawings: []});
-  const media = {placeholder: undefined, fit: 'cover' as const, focusX: 0.5, focusY: 0.5, motionAmount: 0.15, dim: 0};
   const visual = Object.values(assets).filter((a) => a.kind !== 'audio');
-
-  const sceneFor = (a: ResolvedAsset): Scene =>
-    a.kind === 'video'
-      ? {...base(), ...media, type: 'video', asset: a.id, in: 0, out: a.duration, speed: 1, volume: 1, motion: 'none'}
-      : {...base(), ...media, type: 'image', asset: a.id, duration: 3, motion: 'zoomIn'};
 
   const assign = (i: number, a: Pick<ResolvedAsset, 'id' | 'kind' | 'duration'>) => {
     const s = scenes[i];
@@ -245,7 +240,7 @@ export const ScenesTab: React.FC<Props> = ({timeline, assets, setTimeline, addFi
       </ol>
       <div className="row two">
         <button className="btn" onClick={() => setScenes([...body, {...base(), type: 'card', duration: 3, overlays: [{type: 'text', text: 'New **text**', position: 'center', size: 'xl', style: 'plain', animation: 'pop', at: 0}]}, ...tail])}>Add card</button>
-        <select className="btn" aria-label="Add a scene from your media" value="" disabled={!visual.length} onChange={(e) => { const a = assets[e.target.value]; if (a) setScenes([...body, sceneFor(a), ...tail]); }}>
+        <select className="btn" aria-label="Add a scene from your media" value="" disabled={!visual.length} onChange={(e) => { const a = assets[e.target.value]; if (a) setScenes([...body, sceneForAsset(a, newId()), ...tail]); }}>
           <option value="">{visual.length ? 'Add from media' : 'No media yet'}</option>
           {visual.map((a) => <option key={a.id} value={a.id}>{a.id}: {a.name}</option>)}
         </select>

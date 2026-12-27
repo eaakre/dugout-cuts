@@ -56,7 +56,7 @@ const fromHsl = ({h, s, l}: {h: number; s: number; l: number}) => {
 };
 
 /** Lighten (or darken, on a light background) until the color is readable. Color strength is kept up, so a deep red turns bright, not pink. */
-const readable = (hex: string, bg: string, min: number) => {
+export const readable = (hex: string, bg: string, min: number) => {
   if (contrast(hex, bg) >= min) return hex;
   const c = toHsl(hex);
   const s = c.s > 0.25 ? Math.max(c.s, 0.75) : c.s;

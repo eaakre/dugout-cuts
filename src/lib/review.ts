@@ -88,6 +88,10 @@ export const review = (t: Timeline, assets: Record<string, AssetMeta>, logo: Log
         if (!logo) add('fix', 'This scene calls for a logo, but your brand has none.', 'remove the logo overlay.');
         continue;
       }
+      if (o.type === 'text' && /^(your title here|new text)$/i.test(o.text.replace(/\*\*/g, '').trim())) {
+        add('fix', `"${nameOf(o)}" is still sample text.`);
+        continue;
+      }
       const mine = Math.min(len, o.at + (o.duration ?? len)) - o.at;
       const before = runs(o, -1);
       const need = readTime(o);

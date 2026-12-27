@@ -1,17 +1,18 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useRegisterSW} from 'virtual:pwa-register/react';
 import type {AssetMeta, ResolvedAsset, Timeline} from '../lib/schema';
-import {deleteFile, lastId, listProjects, loadBrand, loadFile, loadProject, saveBrand, saveFile, saveProject, type Project} from '../lib/store';
+import {deleteFile, clearCovers, lastId, loadBrand, loadFile, saveBrand, saveFile, saveProject, type Project} from '../lib/store';
 import {starters} from '../lib/starters';
 import {applyBrand, removeBrand, type Brand} from '../lib/brand';
 import {importFile, readFps} from '../lib/media';
 import {loadFonts} from '../lib/export';
+import {scenesFromAssets} from '../lib/clips';
 import {Preview, type PreviewHandle} from './Preview';
 import {MediaTab} from './MediaTab';
 import {AiTab} from './AiTab';
 import {ScenesTab} from './ScenesTab';
 import {ExportTab} from './ExportTab';
-import {Projects} from './Projects';
+import {Home} from './Home';
 import {BrandSheet} from './BrandSheet';
 
 type Tab = 'media' | 'ai' | 'scenes' | 'export';
@@ -31,6 +32,8 @@ const fresh = (key: string, brand: Brand | null): Project => ({
   script: '',
 });
 
+const editorOpen = () => !!(history.state as {editor?: boolean} | null)?.editor;
+
 export const App: React.FC = () => {
   const [project, setProject] = useState<Project | null>(null);
   const [urls, setUrls] = useState<Record<string, string>>({});
@@ -38,7 +41,8 @@ export const App: React.FC = () => {
   const [brand, setBrand] = useState<Brand | null>(null);
   const brandRef = useRef<Brand | null>(null);
   const [brandOpen, setBrandOpen] = useState(false);
-  const [picker, setPicker] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [scriptFirst, setScriptFirst] = useState(false);
   const [undo, setUndo] = useState<Timeline[]>([]);
   const [notice, setNotice] = useState<{text: string; bad?: boolean} | null>(null);
   const [status, setStatus] = useState('');
@@ -61,8 +65,9 @@ export const App: React.FC = () => {
     setProject(b && p.timeline.branded ? {...p, timeline: applyBrand(p.timeline, b)} : p);
     setUndo([]);
     setEditing(null);
-    setPicker(false);
     lastId.set(p.id);
+    // Gives the phone's Back button somewhere to go: home, rather than out of the app.
+    if (!editorOpen()) history.pushState({editor: true}, '');
     // Files added by an older version have no frame rate saved, and the export check needs it.
     for (const a of p.assets) {
       if (a.kind !== 'video' || a.fps) continue;
@@ -79,15 +84,38 @@ export const App: React.FC = () => {
         const b = (await loadBrand()) ?? null;
         brandRef.current = b;
         setBrand(b);
-        const id = lastId.get();
-        const p = (id && (await loadProject(id))) || (await listProjects())[0];
-        await open(p ?? fresh('story', b));
       } catch {
-        setProject(fresh('story', null));
-        setNotice({text: "This browser is blocking storage, so drafts won't be saved. Private browsing can cause this.", bad: true});
+        /* Storage is blocked. The home screen says so. */
       }
+      if (editorOpen()) history.replaceState(null, '');
+      setReady(true);
     })();
-  }, [open]);
+  }, []);
+
+  const leave = useRef<() => Promise<void>>(async () => {});
+  leave.current = async () => {
+    if (!project) return;
+    const stay = () => history.pushState({editor: true}, '');
+    if (exporting || status) {
+      stay();
+      return setNotice({text: exporting ? 'Your video is still exporting. Cancel it first, or wait for it to finish.' : 'Still adding your files. This will only take a moment.'});
+    }
+    try {
+      await saveProject(project);
+    } catch {
+      if (!confirm("This video couldn't be saved. Leave and lose your changes?")) return stay();
+    }
+    Object.values(urlsRef.current).forEach((u) => URL.revokeObjectURL(u));
+    setUrls({});
+    setProject(null);
+    setBrandOpen(false);
+    setNotice(null);
+  };
+  useEffect(() => {
+    const back = () => void leave.current();
+    window.addEventListener('popstate', back);
+    return () => window.removeEventListener('popstate', back);
+  }, []);
 
   useEffect(() => {
     if (!project) return;
@@ -120,7 +148,86 @@ export const App: React.FC = () => {
     return out;
   }, [project?.assets, urls]);
 
-  if (!project) return <div className="boot">Loading your drafts</div>;
+  const storeBrand = async (b: Brand) => {
+    try {
+      await saveBrand(b);
+    } catch {
+      return setNotice({text: "Couldn't save your brand. Your device may be out of space.", bad: true});
+    }
+    await clearCovers().catch(() => {});
+    brandRef.current = b;
+    setBrand(b);
+    if (project) setTimeline(applyBrand(project.timeline, b, !project.timeline.branded));
+    setBrandOpen(false);
+    setNotice({text: project ? 'Brand saved and applied to this video. New videos will use it too.' : 'Brand saved. New videos will use it.'});
+  };
+
+  const banner = (
+    <>
+      {needRefresh ? (
+        <div className="notice"><span>A new version is ready.</span><button className="quiet" onClick={() => void updateServiceWorker(true)}>Update</button></div>
+      ) : null}
+      {notice ? (
+        <div className={notice.bad ? 'notice bad' : 'notice'} role="status"><span>{notice.text}</span><button className="quiet" onClick={() => setNotice(null)}>Dismiss</button></div>
+      ) : null}
+    </>
+  );
+  const brandSheet = brandOpen ? <BrandSheet brand={brand} theme={project?.timeline.theme ?? starters[0].make().theme} save={(b) => void storeBrand(b)} close={() => setBrandOpen(false)} /> : null;
+
+  if (!ready) return <div className="boot">Loading your videos</div>;
+
+  if (!project) {
+    const start = (p: Project, t: Tab, script = false) => {
+      setNotice(null);
+      setScriptFirst(script);
+      setTab(t);
+      void open(p);
+    };
+    const fromClips = async (list: File[]) => {
+      setNotice(null);
+      void navigator.storage?.persist?.().catch(() => false);
+      const p = fresh('blank', brand);
+      const taken = new Set<string>();
+      const problems: string[] = [];
+      for (const file of list) {
+        try {
+          const {meta, blob} = await importFile(file, taken, setStatus);
+          await saveFile(p.id, meta.id, blob);
+          p.assets.push(meta);
+        } catch (e) {
+          const err = e as Error;
+          problems.push(err.name === 'QuotaExceededError' ? `Not enough space on this device to add ${file.name}.` : err.message);
+        }
+      }
+      setStatus('');
+      const {scenes, trimmed} = scenesFromAssets(p.assets, 15);
+      if (!scenes.length) return setNotice({text: problems.join(' ') || 'None of those files had a picture.', bad: true});
+      const outline = {...p.timeline, title: `Clips, ${new Date().toLocaleDateString(undefined, {month: 'short', day: 'numeric'})}`, scenes};
+      p.timeline = brand ? applyBrand(outline, brand) : outline;
+      start(p, 'media');
+      const n = scenes.length;
+      setNotice({
+        text: [`Added ${n} ${n === 1 ? 'scene' : 'scenes, in the order you picked'}.`, trimmed ? `Long clips were cut to their first ${trimmed}s to fit.` : '', ...problems, "Say what's in each one, so the AI can help."].filter(Boolean).join(' '),
+        bad: problems.length > 0 || !!trimmed,
+      });
+    };
+    return (
+      <>
+        <Home
+          brand={brand}
+          status={status}
+          banner={banner}
+          open={(p) => start(p, 'scenes')}
+          fromClips={(f) => void fromClips(f)}
+          fromScript={() => start({...fresh('blank', brand), request: 'Build a short vertical video from my script.'}, 'ai', true)}
+          fromTemplate={(k) => start(fresh(k, brand), 'scenes')}
+          editBrand={() => setBrandOpen(true)}
+          notify={setNotice}
+        />
+        {brandSheet}
+      </>
+    );
+  }
 
   const addFiles = async (list: File[]): Promise<AssetMeta[]> => {
     void navigator.storage?.persist?.().catch(() => false);
@@ -162,19 +269,6 @@ export const App: React.FC = () => {
     });
   };
 
-  const storeBrand = async (b: Brand) => {
-    try {
-      await saveBrand(b);
-    } catch {
-      return setNotice({text: "Couldn't save your brand. Your device may be out of space.", bad: true});
-    }
-    brandRef.current = b;
-    setBrand(b);
-    setTimeline(applyBrand(project.timeline, b, !project.timeline.branded));
-    setBrandOpen(false);
-    setNotice({text: 'Brand saved and applied to this video. New videos will use it too.'});
-  };
-
   const goto = (t: Tab) => {
     setTab(t);
     document.querySelector('.panel')?.scrollTo(0, 0);
@@ -183,10 +277,23 @@ export const App: React.FC = () => {
   return (
     <div className="app">
       <header>
-        <button className="title" onClick={() => setPicker(true)} aria-label="Open projects">
-          <span>{project.timeline.title}</span>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" /></svg>
+        <button className="home-btn" aria-label="Home" disabled={exporting || !!status} onClick={() => history.back()}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9H4zM10 20v-6h4v6" /></svg>
         </button>
+        <input
+          key={`${project.id}${project.timeline.title}`}
+          className="title"
+          aria-label="Video name"
+          defaultValue={project.timeline.title}
+          maxLength={120}
+          disabled={exporting}
+          onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+          onBlur={(e) => {
+            const title = e.target.value.trim();
+            if (title && title !== project.timeline.title) patch({timeline: {...project.timeline, title}});
+            else e.target.value = project.timeline.title;
+          }}
+        />
         <button
           className="quiet"
           disabled={!undo.length || exporting}
@@ -202,14 +309,9 @@ export const App: React.FC = () => {
       <Preview key={project.id} ref={preview} timeline={project.timeline} assets={assets} logo={brand?.logo ?? null} suspended={exporting} editing={tab === 'scenes' ? editing : null} onDraw={(id, drawings) => setTimeline({...project.timeline, scenes: project.timeline.scenes.map((s) => (s.id === id ? {...s, drawings} : s))})} />
 
       <main className="panel">
-        {needRefresh ? (
-          <div className="notice"><span>A new version is ready.</span><button className="quiet" onClick={() => void updateServiceWorker(true)}>Update</button></div>
-        ) : null}
-        {notice ? (
-          <div className={notice.bad ? 'notice bad' : 'notice'} role="status"><span>{notice.text}</span><button className="quiet" onClick={() => setNotice(null)}>Dismiss</button></div>
-        ) : null}
+        {banner}
         {tab === 'media' ? <MediaTab assets={project.assets} urls={urls} status={status} addFiles={addFiles} setAsset={setAsset} removeAsset={removeAsset} notify={setNotice} timeline={project.timeline} setTimeline={setTimeline} /> : null}
-        {tab === 'ai' ? <AiTab key={project.id} project={project} assets={assets} patch={patch} setTimeline={setTimeline} keepBrand={(t) => (project.timeline.branded && brand ? applyBrand(t, brand) : t)} notify={setNotice} onApplied={() => preview.current?.playFromStart()} /> : null}
+        {tab === 'ai' ? <AiTab key={project.id} project={project} assets={assets} patch={patch} setTimeline={setTimeline} keepBrand={(t) => (project.timeline.branded && brand ? applyBrand(t, brand) : t)} notify={setNotice} scriptFirst={scriptFirst} onApplied={() => preview.current?.playFromStart()} /> : null}
         {tab === 'scenes' ? <ScenesTab timeline={project.timeline} assets={assets} setTimeline={setTimeline} addFiles={addFiles} status={status} open={editing} setOpen={setEditing} hasBrand={!!brand} editBrand={() => setBrandOpen(true)} useBrand={(on) => setTimeline(on && brand ? applyBrand(project.timeline, brand, true) : removeBrand(project.timeline))} preview={preview} notify={setNotice} /> : null}
         <div className="stackd" hidden={tab !== 'export'}><ExportTab key={project.id} timeline={project.timeline} assets={assets} logo={brand?.logo ?? null} show={(scene, at) => { setEditing(scene ?? null); if (scene) goto('scenes'); preview.current?.seek(at); }} askAi={(request) => { patch({request}); goto('ai'); }} busy={exporting} setBusy={setExporting} /></div>
       </main>
@@ -223,8 +325,7 @@ export const App: React.FC = () => {
         ))}
       </nav>
 
-      {picker ? <Projects current={project} busy={exporting} open={open} create={(k) => { void open(fresh(k, brand)); goto('ai'); }} rename={(title) => patch({timeline: {...project.timeline, title}})} close={() => setPicker(false)} editBrand={() => { setPicker(false); setBrandOpen(true); }} hasBrand={!!brand} /> : null}
-      {brandOpen ? <BrandSheet brand={brand} theme={project.timeline.theme} save={(b) => void storeBrand(b)} close={() => setBrandOpen(false)} /> : null}
+      {brandSheet}
     </div>
   );
 };

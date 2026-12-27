@@ -1,18 +1,12 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import type {Logo} from '../lib/brand';
 import {review} from '../lib/review';
-import type {Measure} from '../lib/stack';
 import {checkSupport, exportVideo, loadFonts, type Quality} from '../lib/export';
 import type {ResolvedAsset, Timeline} from '../lib/schema';
 import {layout} from '../lib/timing';
+import {measure} from './measure';
 
 type Props = {timeline: Timeline; assets: Record<string, ResolvedAsset>; busy: boolean; setBusy: (b: boolean) => void; logo: Logo | null; show: (scene: string | undefined, at: number) => void; askAi: (request: string) => void};
-
-const pen = document.createElement('canvas').getContext('2d')!;
-const measure: Measure = (text, size, family, weight) => {
-  pen.font = `${weight} ${size}px "${family}"`;
-  return pen.measureText(text).width;
-};
 
 export const ExportTab: React.FC<Props> = ({timeline, assets, busy, setBusy, logo, show, askAi}) => {
   const [quality, setQuality] = useState<Quality>('1080');

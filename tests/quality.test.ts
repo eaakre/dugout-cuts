@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {applyBrand, newBrand, removeBrand} from '../src/lib/brand';
+import {scenesFromAssets} from '../src/lib/clips';
 import {mainColors, parseHex, themeFrom} from '../src/lib/palette';
 import {contrast, review} from '../src/lib/review';
 import {TimelineSchema, type AssetMeta} from '../src/lib/schema';
@@ -34,7 +35,7 @@ describe('pre-export check', () => {
   it('only asks the starters for their missing media, branded or not', () => {
     for (const s of starters)
       for (const t of [s.make(), applyBrand(s.make(), brand, true)])
-        expect(review(t, {}, logo, measure).filter((i) => i.level === 'fix' && !i.text.startsWith('Needs a')), s.key).toEqual([]);
+        expect(review(t, {}, logo, measure).filter((i) => i.level === 'fix' && !/^Needs a|sample text/.test(i.text)), s.key).toEqual([]);
   });
   it('flags text that leaves too soon, once, even across a freeze', () => {
     const o = [text('Keep both of your hands back here')];
@@ -79,5 +80,20 @@ describe('colors', () => {
       expect(contrast(t.text, t.background)).toBeGreaterThan(4.5);
       expect(contrast(t.accent, t.background)).toBeGreaterThanOrEqual(3);
     }
+  });
+});
+
+describe('starting from clips', () => {
+  const photo = {...clip, id: 'photo1', kind: 'image' as const, duration: 0};
+  it('makes one scene per file, in order, showing sideways footage whole', () => {
+    const {scenes, trimmed} = scenesFromAssets([{...clip, width: 1920, height: 1080}, photo, {...clip, id: 'a1', kind: 'audio'}]);
+    expect(scenes).toMatchObject([{type: 'video', asset: 'clip1', out: 10, fit: 'contain'}, {type: 'image', asset: 'photo1', fit: 'cover'}]);
+    expect(trimmed).toBeNull();
+    expect(parse({scenes}).scenes).toHaveLength(2);
+  });
+  it('trims long footage to fit', () => {
+    const {scenes, trimmed} = scenesFromAssets([{...clip, duration: 400}, {...clip, duration: 5}, photo], 15);
+    expect(trimmed).toBe(81);
+    expect(scenes).toMatchObject([{out: 81}, {out: 5}, {duration: 3}]);
   });
 });
