@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vitest';
 import {applyBrand, newBrand, removeBrand} from '../src/lib/brand';
-import {review} from '../src/lib/review';
+import {mainColors, parseHex, themeFrom} from '../src/lib/palette';
+import {contrast, review} from '../src/lib/review';
 import {TimelineSchema, type AssetMeta} from '../src/lib/schema';
 import {starters} from '../src/lib/starters';
 import type {Measure} from '../src/lib/stack';
@@ -54,5 +55,29 @@ describe('pre-export check', () => {
     expect(c([{type: 'statCard', title: 'A', rows: Array(8).fill({label: 'x', value: '1'})}, {type: 'lowerThird', title: 'B'}])).toMatch(/overlaps/);
     expect(c([text('Hi')], {background: '#EEEEEE'})).toMatch(/hard to see/);
     expect(run({scenes: [v], audio: [{asset: 'v', role: 'voiceover'}, {asset: 'v', role: 'music', volume: 0.6}]}).map((i) => i.text).join()).toMatch(/cut off.*fight/);
+  });
+});
+
+describe('colors', () => {
+  it('reads typed codes', () => {
+    expect(['#1F3347', '1f3347 ', '#abc', '#12', 'navy'].map(parseHex)).toEqual(['#1F3347', '#1F3347', '#AABBCC', null, null]);
+  });
+  const paint = (...runs: [number[], number][]) => runs.flatMap(([c, n]) => Array.from({length: n}, () => c)).flat();
+  it('builds a readable theme from a logo, ignoring see-through areas', () => {
+    const colors = mainColors(paint([[0, 255, 0, 0], 900], [[247, 242, 230, 255], 600], [[31, 51, 71, 255], 200], [[154, 47, 51, 255], 90], [[120, 100, 90, 255], 3]));
+    expect(colors).toEqual(['#F7F2E6', '#1F3347', '#9A2F33']);
+    const t = themeFrom(colors)!;
+    expect(t).toMatchObject({background: '#1F3347', text: '#F7F2E6'});
+    expect(contrast(t.accent, t.background)).toBeGreaterThanOrEqual(3.5);
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(t.accent.slice(i, i + 2), 16));
+    expect(r - Math.max(g, b)).toBeGreaterThan(110); // still clearly red, not pink
+  });
+  it('copes with one-color and empty logos', () => {
+    expect(themeFrom([])).toBeNull();
+    for (const c of ['#FFFFFF', '#000000', '#FF0000', '#FFFF00']) {
+      const t = themeFrom([c])!;
+      expect(contrast(t.text, t.background)).toBeGreaterThan(4.5);
+      expect(contrast(t.accent, t.background)).toBeGreaterThanOrEqual(3);
+    }
   });
 });

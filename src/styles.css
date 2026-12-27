@@ -63,6 +63,9 @@ select.btn option{color:#111;background:#fff}
 .field textarea{resize:vertical}
 .field input[type=color]{padding:4px}
 .field input[type=range]{padding:0;border:0;background:none;accent-color:var(--lamp)}
+.color{display:grid;grid-template-columns:46px minmax(0,1fr);gap:6px}
+.color input[type=text]{padding:10px 8px;font-variant-numeric:tabular-nums}
+.color [aria-invalid=true]{border-color:var(--stitch)}
 .field.big{color:var(--cream);font:600 22px/1.2 "Barlow Condensed",sans-serif}
 .field.big textarea{font:400 16px/1.45 Barlow,sans-serif;margin-top:8px}
 ::placeholder{color:#7f9e8f}
@@ -72,6 +75,7 @@ select.btn option{color:#111;background:#fff}
 .status{color:var(--lamp)}
 hr{border:0;border-top:1px solid var(--line)}
 .notice{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:8px;background:var(--slot);border:1px solid var(--line);overflow-wrap:anywhere}
+.notice .quiet{flex:none}
 .notice.bad{border-color:var(--stitch)}
 .notice.stack{display:block;padding:12px}
 .notice ul{padding-left:20px;margin:6px 0 12px}

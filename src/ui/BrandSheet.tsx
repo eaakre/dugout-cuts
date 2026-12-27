@@ -1,9 +1,11 @@
 import {useEffect, useRef, useState} from 'react';
 import {newBrand, type Brand} from '../lib/brand';
-import {importLogo} from '../lib/media';
+import {importLogo, logoColors} from '../lib/media';
+import {themeFrom} from '../lib/palette';
 import {contrast} from '../lib/review';
 import type {Timeline} from '../lib/schema';
 import {FONTS} from '../lib/stack';
+import {ColorField} from './ColorField';
 
 type Props = {brand: Brand | null; theme: Timeline['theme']; save: (b: Brand) => void; close: () => void};
 
@@ -31,7 +33,7 @@ export const BrandSheet: React.FC<Props> = ({brand, theme, save, close}) => {
         {faint ? <div className="notice bad"><span>The {faint} color is hard to read on this background.</span></div> : null}
         <div className="grid">
           <label className="field">Font<select value={b.theme.font} onChange={(e) => look({font: e.target.value as Brand['theme']['font']})}><option value="anton">Anton</option><option value="bebas">Bebas Neue</option><option value="inter">Inter</option></select></label>
-          {colors.map(([k, label]) => <label key={k} className="field">{label}<input type="color" value={b.theme[k]} onChange={(e) => look({[k]: e.target.value})} /></label>)}
+          {colors.map(([k, label]) => <ColorField key={k} label={label} value={b.theme[k]} set={(v) => look({[k]: v})} />)}
         </div>
         <div className="row two">
           <label className="btn">{b.logo ? 'Change logo' : 'Add logo'}<input type="file" accept="image/*" onChange={async (e) => {
@@ -47,6 +49,15 @@ export const BrandSheet: React.FC<Props> = ({brand, theme, save, close}) => {
           }} /></label>
           {b.logo ? <button className="btn" onClick={() => set({logo: null})}>Remove logo</button> : null}
         </div>
+        {b.logo ? (
+          <button className="btn wide" onClick={async () => {
+            const found = await logoColors(b.logo!.src).then(themeFrom, () => null);
+            if (!found) return setError("Couldn't find any colors in that logo.");
+            setError('');
+            look(found);
+            ref.current?.scrollTo({top: 0, behavior: 'smooth'});
+          }}>Use colors from my logo</button>
+        ) : null}
         {error ? <div className="notice bad" role="alert"><span>{error}</span></div> : null}
         {b.logo ? (
           <label className="field">Small logo during the video<select value={b.watermark} onChange={(e) => set({watermark: e.target.value as Brand['watermark']})}><option value="topRight">Top right</option><option value="topLeft">Top left</option><option value="off">Off</option></select></label>

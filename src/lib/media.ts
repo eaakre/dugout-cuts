@@ -1,5 +1,6 @@
 import {ALL_FORMATS, AudioBufferSink, BlobSource, CanvasSink, Input, type InputVideoTrack} from 'mediabunny';
 import type {AssetMeta} from './schema';
+import {mainColors} from './palette';
 import {findSilences} from './transcript';
 
 const WINDOW = 0.05;
@@ -31,6 +32,19 @@ export const importLogo = async (file: File): Promise<{src: string; width: numbe
   } finally {
     URL.revokeObjectURL(url);
   }
+};
+
+/** Read the main colors of a saved logo. */
+export const logoColors = async (src: string): Promise<string[]> => {
+  const img = new Image();
+  img.src = src;
+  await img.decode();
+  const c = document.createElement('canvas');
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  const g = c.getContext('2d', {willReadFrequently: true})!;
+  g.drawImage(img, 0, 0);
+  return mainColors(g.getImageData(0, 0, c.width, c.height).data);
 };
 
 const rateOf = async (v: InputVideoTrack) => Math.round((await v.computePacketStats(150)).averagePacketRate * 100) / 100;

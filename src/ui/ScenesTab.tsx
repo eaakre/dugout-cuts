@@ -2,6 +2,7 @@ import {useState} from 'react';
 import type {AssetMeta, Drawing, Overlay, ResolvedAsset, Scene, Timeline} from '../lib/schema';
 import {isBrandScene} from '../lib/brand';
 import {freezeAt} from '../lib/freeze';
+import {ColorField} from './ColorField';
 import type {PreviewHandle} from './Preview';
 import {clock, layout, sceneSeconds} from '../lib/timing';
 
@@ -255,7 +256,7 @@ export const ScenesTab: React.FC<Props> = ({timeline, assets, setTimeline, addFi
       <button className="btn wide" onClick={editBrand}>{hasBrand ? 'Edit my brand' : 'Set up my brand'}</button>
       <div className="grid">
         {timeline.branded ? null : <><Pick label="Font" value={timeline.theme.font} options={[['anton', 'Anton'], ['bebas', 'Bebas Neue'], ['inter', 'Inter']]} set={(font) => setTimeline({...timeline, theme: {...timeline.theme, font}})} />
-        <label className="field">Accent color<input type="color" value={timeline.theme.accent} onChange={(e) => setTimeline({...timeline, theme: {...timeline.theme, accent: e.target.value}})} /></label></>}
+        <ColorField label="Accent color" value={timeline.theme.accent} set={(accent) => setTimeline({...timeline, theme: {...timeline.theme, accent}})} /></>}
         <Pick label="Captions" value={timeline.captions.source} options={timeline.captions.items.length ? [['transcript', 'From transcript'], ['manual', 'Written by AI'], ['off', 'Off']] : [['transcript', 'From transcript'], ['off', 'Off']]} set={(source) => setTimeline({...timeline, captions: {...timeline.captions, source}})} />
         <Pick label="Caption style" value={timeline.captions.style} options={[['bold', 'Bold'], ['box', 'Boxed'], ['clean', 'Clean']]} set={(style) => setTimeline({...timeline, captions: {...timeline.captions, style}})} />
         <Pick label="Caption place" value={timeline.captions.position} options={places} set={(position) => setTimeline({...timeline, captions: {...timeline.captions, position}})} />
