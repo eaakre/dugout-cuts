@@ -2,6 +2,7 @@ import {describe, expect, it} from 'vitest';
 import {buildPrompt, checkTimeline, extractJson, readReply} from '../src/lib/bridge';
 import {TimelineSchema, type AssetMeta} from '../src/lib/schema';
 import {starters} from '../src/lib/starters';
+import {freezeAt} from '../src/lib/freeze';
 import {buildCaptions, chunkCue, countTo, layout} from '../src/lib/timing';
 import {alignScript, findSilences, parseSubtitles} from '../src/lib/transcript';
 
@@ -32,6 +33,35 @@ describe('timeline', () => {
     expect(countTo('.342', 0.5)).toBe('.171');
     expect(countTo('3,000', 0.5)).toBe('1,500');
     expect(countTo('98 mph', 1)).toBe('98 mph');
+  });
+});
+
+describe('freeze frames', () => {
+  const t = TimelineSchema.parse({scenes: [{id: 'a', type: 'video', asset: 'clip1', in: 1, out: 5, speed: 2, motion: 'zoomIn', transition: 'fade', overlays: [{type: 'text', text: 'Hold'}, {type: 'text', text: 'Late', at: 1.5}]}]});
+  const s = t.scenes[0];
+  let n = 0;
+  const id = () => `n${++n}`;
+  it('splits a clip around the held frame without losing footage', () => {
+    if (s.type !== 'video') throw new Error();
+    const p = freezeAt(s, 1, id);
+    expect(p).toMatchObject([
+      {type: 'video', id: 'a', in: 1, out: 3, transition: 'fade', motion: 'none'},
+      {type: 'freeze', time: 3, duration: 2, transition: 'cut', overlays: [{text: 'Hold', animation: 'none'}]},
+      {type: 'video', in: 3, out: 5, overlays: [{text: 'Hold', at: 0}, {text: 'Late', at: 0.5}]},
+    ]);
+    expect(checkTimeline({scenes: p}, assets)).toMatchObject({ok: true, warnings: []});
+    expect(new Set(p.map((x) => x.id)).size).toBe(3);
+  });
+  it('makes no empty pieces at either end', () => {
+    if (s.type !== 'video') throw new Error();
+    expect(freezeAt(s, 0, id).map((x) => x.type)).toEqual(['freeze', 'video']);
+    expect(freezeAt(s, 2, id).map((x) => x.type)).toEqual(['video', 'freeze']);
+  });
+  it('checks AI freezes and drawings', () => {
+    const scene = {id: 'f', type: 'freeze', asset: 'clip1', time: 4, duration: 2, drawings: [{type: 'arrow', x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.5}, {type: 'circle', x: 0.5, y: 0.5}]};
+    expect(checkTimeline({scenes: [scene]}, assets)).toMatchObject({ok: true, warnings: []});
+    expect(checkTimeline({scenes: [{...scene, time: 40}]}, assets).ok).toBe(false);
+    expect(checkTimeline({scenes: [{...scene, drawings: [{type: 'circle', x: 540, y: 900}]}]}, assets).ok).toBe(false);
   });
 });
 

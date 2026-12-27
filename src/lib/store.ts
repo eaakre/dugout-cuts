@@ -1,5 +1,5 @@
 import {createStore, del, get, set, values} from 'idb-keyval';
-import type {AssetMeta, Timeline} from './schema';
+import {TimelineSchema, type AssetMeta, type Timeline} from './schema';
 
 export type Project = {id: string; updated: number; timeline: Timeline; assets: AssetMeta[]; request: string; script: string};
 
@@ -7,9 +7,18 @@ const projects = createStore('dugout-projects', 'projects');
 const files = createStore('dugout-files', 'files');
 const LAST = 'dugout-last';
 
+/** Drafts saved by an older version lack newer settings, so fill in the defaults. */
+const upgrade = (p: Project): Project => {
+  const t = TimelineSchema.safeParse(p.timeline);
+  return t.success ? {...p, timeline: t.data} : p;
+};
+
 export const saveProject = (p: Project) => set(p.id, p, projects);
-export const listProjects = async () => (await values<Project>(projects)).sort((a, b) => b.updated - a.updated);
-export const loadProject = (id: string) => get<Project>(id, projects);
+export const listProjects = async () => (await values<Project>(projects)).map(upgrade).sort((a, b) => b.updated - a.updated);
+export const loadProject = async (id: string) => {
+  const p = await get<Project>(id, projects);
+  return p && upgrade(p);
+};
 export const saveFile = (project: string, asset: string, blob: Blob) => set(`${project}/${asset}`, blob, files);
 export const loadFile = (project: string, asset: string) => get<Blob>(`${project}/${asset}`, files);
 export const deleteFile = (project: string, asset: string) => del(`${project}/${asset}`, files);

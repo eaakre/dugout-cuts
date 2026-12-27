@@ -37,6 +37,7 @@ export const App: React.FC = () => {
   const [undo, setUndo] = useState<Timeline[]>([]);
   const [notice, setNotice] = useState<{text: string; bad?: boolean} | null>(null);
   const [status, setStatus] = useState('');
+  const [editing, setEditing] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const preview = useRef<PreviewHandle>(null);
   const urlsRef = useRef(urls);
@@ -53,6 +54,7 @@ export const App: React.FC = () => {
     setUrls(next);
     setProject(p);
     setUndo([]);
+    setEditing(null);
     setPicker(false);
     lastId.set(p.id);
   }, []);
@@ -168,7 +170,7 @@ export const App: React.FC = () => {
         </button>
       </header>
 
-      <Preview key={project.id} ref={preview} timeline={project.timeline} assets={assets} suspended={exporting} />
+      <Preview key={project.id} ref={preview} timeline={project.timeline} assets={assets} suspended={exporting} editing={tab === 'scenes' ? editing : null} onDraw={(id, drawings) => setTimeline({...project.timeline, scenes: project.timeline.scenes.map((s) => (s.id === id ? {...s, drawings} : s))})} />
 
       <main className="panel">
         {needRefresh ? (
@@ -179,7 +181,7 @@ export const App: React.FC = () => {
         ) : null}
         {tab === 'media' ? <MediaTab assets={project.assets} urls={urls} status={status} addFiles={addFiles} setAsset={setAsset} removeAsset={removeAsset} notify={setNotice} timeline={project.timeline} setTimeline={setTimeline} /> : null}
         {tab === 'ai' ? <AiTab key={project.id} project={project} assets={assets} patch={patch} setTimeline={setTimeline} notify={setNotice} onApplied={() => preview.current?.playFromStart()} /> : null}
-        {tab === 'scenes' ? <ScenesTab timeline={project.timeline} assets={assets} setTimeline={setTimeline} addFiles={addFiles} status={status} seek={(s) => preview.current?.seek(s)} /> : null}
+        {tab === 'scenes' ? <ScenesTab timeline={project.timeline} assets={assets} setTimeline={setTimeline} addFiles={addFiles} status={status} open={editing} setOpen={setEditing} preview={preview} notify={setNotice} /> : null}
         <div className="stackd" hidden={tab !== 'export'}><ExportTab key={project.id} timeline={project.timeline} assets={assets} busy={exporting} setBusy={setExporting} /></div>
       </main>
 

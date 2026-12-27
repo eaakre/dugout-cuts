@@ -25,6 +25,7 @@ Drafts belong to the device and the web address. They don't sync, and changing t
 
 - `src/lib/schema.ts`: the timeline format (Zod)
 - `src/lib/bridge.ts`: the AI prompt, reply parsing and checks. Update `RULES` whenever the schema changes.
+- `src/lib/freeze.ts` and `src/ui/DrawHandles.tsx`: freeze frames, and dragging arrows, lines and circles on the preview
 - `src/video/Composition.tsx`: what gets drawn. Remotion's web renderer supports a subset of CSS, so test an export after changing it.
 
 ## Licensing and privacy

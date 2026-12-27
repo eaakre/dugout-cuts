@@ -47,10 +47,20 @@ const LowerThird = z.object({
 });
 export const OverlaySchema = z.discriminatedUnion('type', [TextOverlay, StatOverlay, StatCardOverlay, LowerThird]);
 
+/** Positions are fractions of the 9:16 frame: 0,0 is the top left and 1,1 the bottom right. */
+const frac = z.number().min(0).max(1);
+const drawBase = {color: hex.optional(), ...timing};
+export const DrawingSchema = z.discriminatedUnion('type', [
+  z.object({type: z.literal('arrow'), x1: frac, y1: frac, x2: frac, y2: frac, ...drawBase}),
+  z.object({type: z.literal('line'), x1: frac, y1: frac, x2: frac, y2: frac, ...drawBase}),
+  z.object({type: z.literal('circle'), x: frac, y: frac, size: z.number().min(0.04).max(1).default(0.25), ...drawBase}),
+]);
+
 const sceneBase = {
   id: z.string().min(1).max(40),
   transition: z.enum(['cut', 'fade', 'slide', 'zoom', 'flash']).default('cut'),
   overlays: z.array(OverlaySchema).max(12).default([]),
+  drawings: z.array(DrawingSchema).max(12).default([]),
 };
 const mediaBase = {
   asset: z.string().nullable().default(null),
@@ -77,6 +87,13 @@ const ImageScene = z.object({
   ...mediaBase,
   duration: z.number().min(0.1).max(120),
 });
+const FreezeScene = z.object({
+  type: z.literal('freeze'),
+  ...sceneBase,
+  ...mediaBase,
+  time: secs.default(0),
+  duration: z.number().min(0.1).max(120),
+});
 const CardScene = z.object({
   type: z.literal('card'),
   ...sceneBase,
@@ -84,7 +101,7 @@ const CardScene = z.object({
   background: hex.optional(),
   background2: hex.optional(),
 });
-export const SceneSchema = z.discriminatedUnion('type', [VideoScene, ImageScene, CardScene]);
+export const SceneSchema = z.discriminatedUnion('type', [VideoScene, ImageScene, FreezeScene, CardScene]);
 
 export const AudioSchema = z.object({
   asset: z.string(),
@@ -128,6 +145,8 @@ export const TimelineSchema = z.object({
 
 export type Timeline = z.infer<typeof TimelineSchema>;
 export type Scene = z.infer<typeof SceneSchema>;
+export type MediaScene = Exclude<Scene, {type: 'card'}>;
+export type Drawing = z.infer<typeof DrawingSchema>;
 export type Overlay = z.infer<typeof OverlaySchema>;
 export type AudioItem = z.infer<typeof AudioSchema>;
 

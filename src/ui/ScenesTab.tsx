@@ -1,5 +1,7 @@
 import {useState} from 'react';
-import type {AssetMeta, Overlay, ResolvedAsset, Scene, Timeline} from '../lib/schema';
+import type {AssetMeta, Drawing, Overlay, ResolvedAsset, Scene, Timeline} from '../lib/schema';
+import {freezeAt} from '../lib/freeze';
+import type {PreviewHandle} from './Preview';
 import {clock, layout, sceneSeconds} from '../lib/timing';
 
 type Props = {
@@ -8,7 +10,10 @@ type Props = {
   setTimeline: (t: Timeline) => void;
   addFiles: (f: File[]) => Promise<AssetMeta[]>;
   status: string;
-  seek: (s: number) => void;
+  open: string | null;
+  setOpen: (id: string | null) => void;
+  preview: React.RefObject<PreviewHandle | null>;
+  notify: (n: {text: string; bad?: boolean}) => void;
 };
 
 /** Commits on blur, so half-typed values never reach the timeline. */
@@ -40,18 +45,29 @@ const places = [['top', 'Top'], ['center', 'Middle'], ['bottom', 'Bottom']] as c
 
 const summary = (s: Scene) => {
   const o = s.overlays[0];
-  const words = !o ? '' : o.type === 'text' ? o.text.replace(/\*\*/g, '') : o.type === 'stat' ? `${o.value} ${o.label}` : o.title;
+  const words = !o ? (s.type === 'freeze' ? `Freeze at ${clock(s.time)}` : '') : o.type === 'text' ? o.text.replace(/\*\*/g, '') : o.type === 'stat' ? `${o.value} ${o.label}` : o.title;
   if (s.type !== 'card' && !s.asset) return s.placeholder ? `Needs media: ${s.placeholder}` : 'Needs media';
+  if (s.type === 'freeze' && o) return `Freeze: ${words}`;
   return words || (s.type === 'card' ? 'Plain card' : s.asset ?? '');
 };
 
-export const ScenesTab: React.FC<Props> = ({timeline, assets, setTimeline, addFiles, status, seek}) => {
-  const [open, setOpen] = useState<string | null>(null);
+export const ScenesTab: React.FC<Props> = ({timeline, assets, setTimeline, addFiles, status, open, setOpen, preview, notify}) => {
+  const seek = (s: number) => preview.current?.seek(s);
   const {placed} = layout(timeline);
   const scenes = timeline.scenes;
   const setScenes = (list: Scene[]) => setTimeline({...timeline, scenes: list});
   const newId = () => { let n = scenes.length + 1; while (scenes.some((s) => s.id === `scene${n}`)) n++; return `scene${n}`; };
-  const base = () => ({id: newId(), transition: 'cut' as const, overlays: []});
+  /** Hands out several unused ids in a row, for edits that add more than one scene. */
+  const newIds = () => {
+    const taken = new Set(scenes.map((s) => s.id));
+    return () => {
+      let n = scenes.length + 1;
+      while (taken.has(`scene${n}`)) n++;
+      taken.add(`scene${n}`);
+      return `scene${n}`;
+    };
+  };
+  const base = () => ({id: newId(), transition: 'cut' as const, overlays: [], drawings: []});
   const media = {placeholder: undefined, fit: 'cover' as const, focusX: 0.5, focusY: 0.5, motionAmount: 0.15, dim: 0};
   const visual = Object.values(assets).filter((a) => a.kind !== 'audio');
 
@@ -63,11 +79,11 @@ export const ScenesTab: React.FC<Props> = ({timeline, assets, setTimeline, addFi
   const assign = (i: number, a: Pick<ResolvedAsset, 'id' | 'kind' | 'duration'>) => {
     const s = scenes[i];
     if (s.type === 'card') return;
-    const {id, transition, overlays, placeholder, fit, focusX, focusY, motion, motionAmount, dim} = s;
-    const keep = {id, transition, overlays, placeholder, fit, focusX, focusY, motion, motionAmount, dim, asset: a.id};
+    const {id, transition, overlays, drawings, placeholder, fit, focusX, focusY, motion, motionAmount, dim} = s;
+    const keep = {id, transition, overlays, drawings, placeholder, fit, focusX, focusY, motion, motionAmount, dim, asset: a.id};
     const len = sceneSeconds(s);
     const start = s.type === 'video' && s.in < a.duration ? s.in : 0;
-    const next: Scene = a.kind === 'video' ? {...keep, type: 'video', in: start, out: Math.min(a.duration, start + len), speed: 1, volume: 1} : {...keep, type: 'image', duration: len};
+    const next: Scene = a.kind === 'video' && s.type === 'freeze' ? {...keep, type: 'freeze', time: Math.min(s.time, Math.max(0, a.duration - 0.05)), duration: s.duration} : a.kind === 'video' ? {...keep, type: 'video', in: start, out: Math.min(a.duration, start + len), speed: 1, volume: 1} : {...keep, type: 'image', duration: len};
     setScenes(scenes.map((x, j) => (j === i ? next : x)));
   };
 
@@ -80,6 +96,26 @@ export const ScenesTab: React.FC<Props> = ({timeline, assets, setTimeline, addFi
           const set = (p: Partial<Scene>) => setScenes(scenes.map((x, j) => (j === i ? ({...x, ...p} as Scene) : x)));
           const setOverlay = (k: number, p: Partial<Overlay>) => set({overlays: s.overlays.map((o, j) => (j === k ? ({...o, ...p} as Overlay) : o))});
           const move = (d: number) => { const l = [...scenes]; [l[i], l[i + d]] = [l[i + d], l[i]]; setScenes(l); };
+          const start = placed[i].start;
+          const freeze = () => {
+            if (s.type !== 'video') return;
+            const at = (preview.current?.now() ?? 0) - start;
+            if (at < -0.01 || at > sceneSeconds(s)) return notify({text: 'Move the playhead to the moment you want inside this clip, then freeze it.'});
+            const pieces = freezeAt(s, Math.max(0, at), newIds());
+            const held = pieces.findIndex((p) => p.type === 'freeze');
+            setScenes([...scenes.slice(0, i), ...pieces, ...scenes.slice(i + 1)]);
+            setOpen(pieces[held].id);
+            notify({text: 'Added a 2-second freeze. Now add an arrow or circle.'});
+            requestAnimationFrame(() => seek(start + (held ? sceneSeconds(pieces[0]) : 0) + 1));
+          };
+          const addDrawing = (d: Drawing) => {
+            set({drawings: [...s.drawings, d]});
+            const now = (preview.current?.now() ?? 0) - start;
+            if (now < 0.5 || now >= sceneSeconds(s)) seek(start + Math.min(1, sceneSeconds(s) * 0.9));
+          };
+          // Start each new drawing a little lower, so it doesn't land on the last one.
+          const drop = (s.drawings.length % 5) * 0.06;
+          const setDrawing = (k: number, p: Partial<Drawing>) => set({drawings: s.drawings.map((d, j) => (j === k ? ({...d, ...p} as Drawing) : d))});
           const thumb = s.type !== 'card' && s.asset ? assets[s.asset]?.thumb : '';
           return (
             <li key={s.id} className={isOpen ? 'open' : ''}>
@@ -107,7 +143,17 @@ export const ScenesTab: React.FC<Props> = ({timeline, assets, setTimeline, addFi
                       }} /></label>
                     </div>
                   ) : null}
+                  {s.type === 'video' ? (
+                    <>
+                      <div className="row">
+                        <button className="chip" onClick={() => preview.current?.step(-1)}>Back 1 frame</button>
+                        <button className="chip" onClick={() => preview.current?.step(1)}>Forward 1 frame</button>
+                      </div>
+                      <button className="btn wide" disabled={!s.asset || scenes.length > 118} onClick={freeze}>Freeze this moment</button>
+                    </>
+                  ) : null}
                   <div className="grid">
+                    {s.type === 'freeze' ? <Num label="Frame at (s)" value={s.time} min={0} max={Math.max(0, ((s.asset && assets[s.asset]?.duration) || 600) - 0.05)} step={0.03} set={(v) => set({time: v})} /> : null}
                     {s.type === 'video' ? (
                       <>
                         <Num label="Clip start (s)" value={s.in} min={0} max={s.out - 0.1} set={(v) => set({in: v})} />
@@ -151,6 +197,21 @@ export const ScenesTab: React.FC<Props> = ({timeline, assets, setTimeline, addFi
                       </div>
                     </fieldset>
                   ))}
+                  {s.drawings.map((d, k) => (
+                    <fieldset key={`d${k}`}>
+                      <div className="grid">
+                        <label className="field">{d.type === 'arrow' ? 'Arrow' : d.type === 'line' ? 'Line' : 'Circle'} color<input type="color" value={d.color ?? timeline.theme.accent} onChange={(e) => setDrawing(k, {color: e.target.value})} /></label>
+                        <Num label="Appears at (s)" value={d.at} min={0} max={Math.max(0, sceneSeconds(s) - 0.1)} set={(v) => setDrawing(k, {at: v})} />
+                      </div>
+                      <button className="quiet" onClick={() => set({drawings: s.drawings.filter((_, j) => j !== k)})}>Remove this</button>
+                    </fieldset>
+                  ))}
+                  {s.drawings.length ? <p className="hint">Pause, then drag the white rings on the preview to place your drawing.</p> : null}
+                  <div className="row">
+                    <button className="chip" disabled={s.drawings.length >= 12} onClick={() => addDrawing({type: 'arrow', x1: 0.2, y1: 0.2 + drop, x2: 0.42, y2: 0.32 + drop, at: 0})}>Add arrow</button>
+                    <button className="chip" disabled={s.drawings.length >= 12} onClick={() => addDrawing({type: 'circle', x: 0.5, y: 0.5 + drop, size: 0.3, at: 0})}>Add circle</button>
+                    <button className="chip" disabled={s.drawings.length >= 12} onClick={() => addDrawing({type: 'line', x1: 0.3, y1: 0.6 + drop, x2: 0.7, y2: 0.6 + drop, at: 0})}>Add line</button>
+                  </div>
                   <div className="row">
                     <button className="chip" disabled={s.overlays.length >= 12} onClick={() => set({overlays: [...s.overlays, {type: 'text', text: 'New text', position: 'top', size: 'l', style: 'box', animation: 'pop', at: 0}]})}>Add text</button>
                     <button className="chip" disabled={s.overlays.length >= 12} onClick={() => set({overlays: [...s.overlays, {type: 'stat', value: '100', label: 'Label', position: 'center', countUp: true, at: 0}]})}>Add number</button>

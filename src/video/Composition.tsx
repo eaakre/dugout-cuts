@@ -1,7 +1,7 @@
 import React from 'react';
-import {AbsoluteFill, Easing, Img, Sequence, interpolate, spring, useCurrentFrame} from 'remotion';
+import {AbsoluteFill, Easing, Freeze, Img, Sequence, interpolate, spring, useCurrentFrame} from 'remotion';
 import {Audio, Video} from '@remotion/media';
-import {FPS, HEIGHT, WIDTH, type AudioItem, type Overlay, type ResolvedAsset, type Scene, type Timeline} from '../lib/schema';
+import {FPS, HEIGHT, WIDTH, type AudioItem, type Drawing, type MediaScene, type Overlay, type ResolvedAsset, type Scene, type Timeline} from '../lib/schema';
 import {buildCaptions, countTo, layout, type Placed} from '../lib/timing';
 
 // The web renderer supports a subset of CSS. Avoid filters (not in Safari) and pseudo-elements here.
@@ -166,7 +166,7 @@ const Overlays: React.FC<{scene: Scene; frames: number; theme: Theme; captionPos
   );
 };
 
-const motionStyle = (s: Extract<Scene, {type: 'video' | 'image'}>, p: number): string => {
+export const motionStyle = (s: MediaScene, p: number): string => {
   const a = s.motionAmount;
   const shift = (a / 2) * 100 * (1 - 2 * p);
   switch (s.motion) {
@@ -186,7 +186,51 @@ const Placeholder: React.FC<{text: string}> = ({text}) => (
   </AbsoluteFill>
 );
 
-const MediaView: React.FC<{scene: Extract<Scene, {type: 'video' | 'image'}>; asset?: ResolvedAsset; frames: number}> = ({scene, asset, frames}) => {
+const Drawings: React.FC<{list: Drawing[]; frames: number; accent: string}> = ({list, frames, accent}) => {
+  const frame = useCurrentFrame();
+  const shown = list.filter((d) => frame >= Math.round(d.at * FPS) && (d.duration === undefined || frame < Math.round((d.at + d.duration) * FPS)) && frame < frames);
+  if (!shown.length) return null;
+  return (
+    <AbsoluteFill>
+      <svg width={WIDTH} height={HEIGHT} viewBox={`0 0 ${WIDTH} ${HEIGHT}`} style={{width: WIDTH, height: HEIGHT}}>
+        {shown.map((d, i) => {
+          const p = interpolate(frame - Math.round(d.at * FPS), [0, 12], [0.02, 1], {...clamp, easing: Easing.out(Easing.cubic)});
+          const color = d.color ?? accent;
+          if (d.type === 'circle') {
+            const c = 2 * Math.PI * ((d.size * WIDTH) / 2);
+            const circle = {cx: d.x * WIDTH, cy: d.y * HEIGHT, r: (d.size * WIDTH) / 2, fill: 'none', strokeLinecap: 'round' as const, strokeDasharray: p < 1 ? `${c * p} ${c}` : undefined};
+            return (
+              <g key={i}>
+                <circle {...circle} stroke="#000000" strokeOpacity={0.6} strokeWidth={24} />
+                <circle {...circle} stroke={color} strokeWidth={14} />
+              </g>
+            );
+          }
+          const [x1, y1, tx, ty] = [d.x1 * WIDTH, d.y1 * HEIGHT, d.x2 * WIDTH, d.y2 * HEIGHT];
+          const x2 = x1 + (tx - x1) * p;
+          const y2 = y1 + (ty - y1) * p;
+          let path = `M${x1} ${y1}L${x2} ${y2}`;
+          if (d.type === 'arrow') {
+            const len = Math.hypot(tx - x1, ty - y1);
+            const head = Math.min(70, len * 0.45);
+            const a = Math.atan2(ty - y1, tx - x1);
+            const wing = (t: number) => `${x2 - head * Math.cos(a + t)} ${y2 - head * Math.sin(a + t)}`;
+            path += `M${wing(0.55)}L${x2} ${y2}L${wing(-0.55)}`;
+          }
+          const line = {d: path, fill: 'none', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const};
+          return (
+            <g key={i}>
+              <path {...line} stroke="#000000" strokeOpacity={0.6} strokeWidth={26} />
+              <path {...line} stroke={color} strokeWidth={16} />
+            </g>
+          );
+        })}
+      </svg>
+    </AbsoluteFill>
+  );
+};
+
+const MediaView: React.FC<{scene: MediaScene; asset?: ResolvedAsset; frames: number}> = ({scene, asset, frames}) => {
   const frame = useCurrentFrame();
   if (!asset?.url) return <Placeholder text={scene.placeholder || (scene.asset ? `Missing: ${scene.asset}` : 'Add a photo or clip')} />;
   const p = frames > 1 ? frame / (frames - 1) : 0;
@@ -203,6 +247,18 @@ const MediaView: React.FC<{scene: Extract<Scene, {type: 'video' | 'image'}>; ass
       <AbsoluteFill style={{transform: motionStyle(scene, p), transformOrigin: position}}>
         {scene.type === 'image' ? (
           <Img src={asset.url} style={box} />
+        ) : scene.type === 'freeze' ? (
+          <Freeze frame={0}>
+            <Video
+              src={asset.url}
+              trimBefore={Math.round(scene.time * FPS)}
+              muted
+              objectFit={scene.fit}
+              style={{width: WIDTH, height: HEIGHT, objectPosition: position}}
+              maxCanvasSinkFrameSize={scene.fit === 'cover' ? {height: Math.min(HEIGHT, asset.height)} : {width: Math.min(WIDTH, asset.width)}}
+              disallowFallbackToOffthreadVideo
+            />
+          </Freeze>
         ) : (
           <Video
             src={asset.url}
@@ -248,6 +304,12 @@ const SceneView: React.FC<{placed: Placed; assets: Record<string, ResolvedAsset>
       ) : (
         <MediaView scene={scene} asset={scene.asset ? assets[scene.asset] : undefined} frames={frames} />
       )}
+      {scene.drawings.length ? (
+        // Drawings share the picture's pan and zoom, so they stay on what they point at.
+        <AbsoluteFill style={scene.type === 'card' ? undefined : {transform: motionStyle(scene, frames > 1 ? frame / (frames - 1) : 0), transformOrigin: `${scene.focusX * 100}% ${scene.focusY * 100}%`}}>
+          <Drawings list={scene.drawings} frames={frames} accent={theme.accent} />
+        </AbsoluteFill>
+      ) : null}
       <Overlays scene={scene} frames={frames} theme={theme} captionPos={captionPos} first={first} />
       {t === 'flash' && p < 1 ? <AbsoluteFill style={{backgroundColor: `rgba(255,255,255,${1 - p})`}} /> : null}
     </AbsoluteFill>

@@ -15,14 +15,19 @@ Scene is one of:
   { "id", "type":"video", "asset": id|null, "in": s, "out": s, "speed"?: 0.25-4, "volume"?: 0-1, ...media, ...common }
      in/out are times in the SOURCE file. Screen time = (out - in) / speed.
   { "id", "type":"image", "asset": id|null, "duration": s, ...media, ...common }
+  { "id", "type":"freeze", "asset": video id|null, "time": s, "duration": s, ...media, ...common }  // holds one silent frame of a clip; "time" is in the SOURCE file
   { "id", "type":"card", "duration": s, "background"?: "#RRGGBB", "background2"?: "#RRGGBB", ...common }  // solid or gradient, for text and stats
   media: "fit"?: "cover"|"contain", "focusX"?: 0-1, "focusY"?: 0-1 (what a cover crop keeps in view), "motion"?: "none"|"zoomIn"|"zoomOut"|"panLeft"|"panRight"|"panUp"|"panDown", "motionAmount"?: 0-0.6 (0.15 is gentle), "dim"?: 0-0.9 (darken behind text), "placeholder"?: string
-  common: "transition"?: "cut"|"fade"|"slide"|"zoom"|"flash" (how the scene enters), "overlays"?: [ Overlay ]
+  common: "transition"?: "cut"|"fade"|"slide"|"zoom"|"flash" (how the scene enters), "overlays"?: [ Overlay ], "drawings"?: [ Drawing ]
 Overlay is one of ("at" and "duration" are relative to ITS OWN SCENE; leave out "duration" to hold until the scene ends):
   { "type":"text", "text", "position"?: "top"|"center"|"bottom", "size"?: "s"|"m"|"l"|"xl", "style"?: "plain"|"box"|"outline", "animation"?: "none"|"fade"|"pop"|"slide", "at"?, "duration"? }   // wrap words in **double asterisks** to color them with the accent
   { "type":"stat", "value": string, "label"?, "position"?, "countUp"?: boolean, "at"?, "duration"? }
   { "type":"statCard", "title", "subtitle"?, "rows": [ { "label", "value" } ] (1-8), "position"?, "at"?, "duration"? }
   { "type":"lowerThird", "title", "detail"?, "at"?, "duration"? }
+Drawing is one of ("at"/"duration" work as in overlays; positions are 0-1 fractions of the frame, 0,0 = top left; each draws itself on in 0.4s):
+  { "type":"arrow", "x1", "y1", "x2", "y2", "color"?: "#RRGGBB", "at"?, "duration"? }   // the arrowhead is at x2,y2
+  { "type":"line", "x1", "y1", "x2", "y2", "color"?, "at"?, "duration"? }
+  { "type":"circle", "x", "y", "size"?: 0.04-1 (diameter as a fraction of frame width), "color"?, "at"?, "duration"? }
 Audio: { "asset": id, "role": "voiceover"|"music", "start": s on the video timeline, "in"?: s in source, "out"?: s in source, "volume"?: 0-1, "fadeIn"?: s, "fadeOut"?: s, "loop"?: boolean }
 Captions: { "source": "transcript"|"manual"|"off", "style": "bold"|"box"|"clean", "position": "top"|"center"|"bottom", "wordsPerCaption": 1-12, "highlight": [words to color], "items": [ { "start", "end", "text" } ] }
   With "transcript", the app builds captions from the media transcripts and keeps them in sync through every cut. Leave "items" empty. Use "manual" only if asked.
@@ -32,6 +37,8 @@ RULES
 - in/out must stay inside the asset's duration.
 - To cut pauses, split one video scene into several with the same asset, skipping the listed silences. Leave about 0.1s of quiet on each side of speech. Do the same with voiceover items in "audio", closing the gaps in "start".
 - You can't see or hear the media. Rely only on the notes, silences and transcripts given. If something needed is missing, make the closest safe edit.
+- To freeze a moment at source time T, split that video scene at T and put a "freeze" scene with the same asset, "time": T and the same fit and focus between the two parts.
+- You can't know where things are in the picture. Unless the request or notes say, put new drawings near the center; the user drags them into place. Never move or remove existing drawings unless asked.
 - Don't invent facts, dates or statistics. Use only the ones in the request, the notes, the transcripts or the current timeline.
 - Keep on-screen text short: about 8 words per text overlay. Keep music at 0.1-0.2 under speech.
 - Change only what the request asks for and keep existing scene ids.`;
@@ -133,8 +140,11 @@ export const checkTimeline = (input: unknown, assets: Record<string, AssetMeta>)
     if (s.type !== 'card' && s.asset) {
       const a = assets[s.asset];
       if (!a) errors.push(`${where}: asset "${s.asset}" doesn't exist. Available: ${known}`);
-      else if (a.kind !== s.type) errors.push(`${where}: "${s.asset}" is ${a.kind}, but the scene type is ${s.type}`);
-      else if (s.type === 'video') {
+      else if (a.kind !== (s.type === 'freeze' ? 'video' : s.type)) errors.push(`${where}: "${s.asset}" is ${a.kind}, but the scene type is ${s.type}`);
+      else if (s.type === 'freeze') {
+        if (s.time > a.duration) errors.push(`${where}: "time" is ${s.time}s but ${s.asset} is only ${r(a.duration)}s long`);
+        else s.time = Math.max(0, Math.min(s.time, r(a.duration - 0.05)));
+      } else if (s.type === 'video') {
         if (s.in >= a.duration) errors.push(`${where}: "in" is ${s.in}s but ${s.asset} is only ${r(a.duration)}s long`);
         else if (s.out > a.duration) {
           if (s.out > a.duration + 0.1) warnings.push(`${s.id}: shortened to the end of ${s.asset} (${r(a.duration)}s)`);
@@ -146,6 +156,9 @@ export const checkTimeline = (input: unknown, assets: Record<string, AssetMeta>)
     const len = sceneSeconds(s);
     s.overlays.forEach((o, j) => {
       if (len > 0 && o.at >= len) warnings.push(`${s.id}: overlay ${j + 1} starts after the scene ends, so it won't show`);
+    });
+    s.drawings.forEach((o, j) => {
+      if (len > 0 && o.at >= len) warnings.push(`${s.id}: drawing ${j + 1} starts after the scene ends, so it won't show`);
     });
   });
   t.audio.forEach((x, i) => {
