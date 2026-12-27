@@ -1,4 +1,4 @@
-import {ALL_FORMATS, AudioBufferSink, BlobSource, CanvasSink, Input} from 'mediabunny';
+import {ALL_FORMATS, AudioBufferSink, BlobSource, CanvasSink, Input, type InputVideoTrack} from 'mediabunny';
 import type {AssetMeta} from './schema';
 import {findSilences} from './transcript';
 
@@ -12,6 +12,39 @@ const thumbOf = (src: CanvasImageSource, w: number, h: number) => {
   c.height = Math.max(1, Math.round(h * k));
   c.getContext('2d')!.drawImage(src, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', 0.7);
+};
+
+export const importLogo = async (file: File): Promise<{src: string; width: number; height: number}> => {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    // An SVG without a set size reports 0, so give it a usable one.
+    const [w, h] = [img.naturalWidth || 600, img.naturalHeight || 600];
+    const k = Math.min(1, 800 / Math.max(w, h));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * k));
+    c.height = Math.max(1, Math.round(h * k));
+    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+    return {src: c.toDataURL('image/png'), width: c.width, height: c.height};
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+};
+
+const rateOf = async (v: InputVideoTrack) => Math.round((await v.computePacketStats(150)).averagePacketRate * 100) / 100;
+
+export const readFps = async (blob: Blob): Promise<number | undefined> => {
+  const input = new Input({formats: ALL_FORMATS, source: new BlobSource(blob)});
+  try {
+    const v = await input.getPrimaryVideoTrack();
+    return v ? await rateOf(v) : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    input.dispose();
+  }
 };
 
 const importImage = async (file: File) => {
@@ -68,6 +101,7 @@ export const importFile = async (file: File, taken: Set<string>, onStatus: (s: s
       if (!(await v.canDecode())) throw new Error(`This device can't decode ${file.name}. Record or export it as H.264 (iPhone: Settings, Camera, Formats, Most Compatible).`);
       meta.width = await v.getDisplayWidth();
       meta.height = await v.getDisplayHeight();
+      meta.fps = await rateOf(v).catch(() => undefined);
       const shot = await new CanvasSink(v, {width: 96}).getCanvas(await v.getFirstTimestamp());
       if (shot) meta.thumb = thumbOf(shot.canvas as CanvasImageSource, shot.canvas.width, shot.canvas.height);
     }

@@ -45,7 +45,13 @@ const LowerThird = z.object({
   detail: z.string().max(80).default(''),
   ...timing,
 });
-export const OverlaySchema = z.discriminatedUnion('type', [TextOverlay, StatOverlay, StatCardOverlay, LowerThird]);
+const LogoOverlay = z.object({
+  type: z.literal('logo'),
+  position: position.default('center'),
+  size: z.enum(['s', 'm', 'l']).default('m'),
+  ...timing,
+});
+export const OverlaySchema = z.discriminatedUnion('type', [TextOverlay, StatOverlay, StatCardOverlay, LowerThird, LogoOverlay]);
 
 /** Positions are fractions of the 9:16 frame: 0,0 is the top left and 1,1 the bottom right. */
 const frac = z.number().min(0).max(1);
@@ -126,6 +132,9 @@ export const TimelineSchema = z.object({
       background: hex.default('#10231C'),
     })
     .prefault({}),
+  /** Set by the app when the saved brand style is in use. */
+  branded: z.boolean().default(false),
+  watermark: z.enum(['off', 'topLeft', 'topRight']).default('off'),
   scenes: z.array(SceneSchema).min(1, 'needs at least one scene').max(120),
   audio: z.array(AudioSchema).max(60).default([]),
   captions: z
@@ -161,6 +170,8 @@ export type AssetMeta = {
   width: number;
   height: number;
   hasAudio: boolean;
+  /** Frames per second of a video. Missing on files added by an older version until they're re-read. */
+  fps?: number;
   /** Tiny JPEG data URL. Scaled up it doubles as a blurred backdrop, which avoids CSS filters. */
   thumb: string;
   silences: Span[];

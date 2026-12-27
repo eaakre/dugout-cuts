@@ -1,14 +1,15 @@
 import {Player, type PlayerRef} from '@remotion/player';
 import {forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState} from 'react';
 import {FPS, HEIGHT, WIDTH, type Drawing, type ResolvedAsset, type Timeline} from '../lib/schema';
+import type {Logo} from '../lib/brand';
 import {clock, layout} from '../lib/timing';
 import {Short} from '../video/Composition';
 import {DrawHandles} from './DrawHandles';
 
 export type PreviewHandle = {seek: (s: number) => void; playFromStart: () => void; step: (frames: number) => void; now: () => number};
-type Props = {timeline: Timeline; assets: Record<string, ResolvedAsset>; suspended: boolean; editing: string | null; onDraw: (sceneId: string, drawings: Drawing[]) => void};
+type Props = {timeline: Timeline; assets: Record<string, ResolvedAsset>; logo: Logo | null; suspended: boolean; editing: string | null; onDraw: (sceneId: string, drawings: Drawing[]) => void};
 
-export const Preview = forwardRef<PreviewHandle, Props>(({timeline: saved, assets, suspended, editing, onDraw}, ref) => {
+export const Preview = forwardRef<PreviewHandle, Props>(({timeline: saved, assets, logo, suspended, editing, onDraw}, ref) => {
   const player = useRef<PlayerRef>(null);
   const strip = useRef<HTMLDivElement>(null);
   const [frame, setFrame] = useState(0);
@@ -23,7 +24,7 @@ export const Preview = forwardRef<PreviewHandle, Props>(({timeline: saved, asset
     [saved, draft],
   );
   const {placed, frames, seconds} = useMemo(() => layout(timeline), [timeline]);
-  const inputProps = useMemo(() => ({timeline, assets}), [timeline, assets]);
+  const inputProps = useMemo(() => ({timeline, assets, logo}), [timeline, assets, logo]);
 
   useEffect(() => {
     const p = player.current;

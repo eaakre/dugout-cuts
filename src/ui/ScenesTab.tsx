@@ -1,5 +1,6 @@
 import {useState} from 'react';
 import type {AssetMeta, Drawing, Overlay, ResolvedAsset, Scene, Timeline} from '../lib/schema';
+import {isBrandScene} from '../lib/brand';
 import {freezeAt} from '../lib/freeze';
 import type {PreviewHandle} from './Preview';
 import {clock, layout, sceneSeconds} from '../lib/timing';
@@ -12,6 +13,9 @@ type Props = {
   status: string;
   open: string | null;
   setOpen: (id: string | null) => void;
+  hasBrand: boolean;
+  editBrand: () => void;
+  useBrand: (on: boolean) => void;
   preview: React.RefObject<PreviewHandle | null>;
   notify: (n: {text: string; bad?: boolean}) => void;
 };
@@ -45,16 +49,20 @@ const places = [['top', 'Top'], ['center', 'Middle'], ['bottom', 'Bottom']] as c
 
 const summary = (s: Scene) => {
   const o = s.overlays[0];
-  const words = !o ? (s.type === 'freeze' ? `Freeze at ${clock(s.time)}` : '') : o.type === 'text' ? o.text.replace(/\*\*/g, '') : o.type === 'stat' ? `${o.value} ${o.label}` : o.title;
+  const words = !o ? (s.type === 'freeze' ? `Freeze at ${clock(s.time)}` : '') : o.type === 'text' ? o.text.replace(/\*\*/g, '') : o.type === 'stat' ? `${o.value} ${o.label}` : o.type === 'logo' ? 'Logo' : o.title;
+  if (isBrandScene(s)) return s.id === 'brand-intro' ? 'Brand intro' : 'Brand outro';
   if (s.type !== 'card' && !s.asset) return s.placeholder ? `Needs media: ${s.placeholder}` : 'Needs media';
   if (s.type === 'freeze' && o) return `Freeze: ${words}`;
   return words || (s.type === 'card' ? 'Plain card' : s.asset ?? '');
 };
 
-export const ScenesTab: React.FC<Props> = ({timeline, assets, setTimeline, addFiles, status, open, setOpen, preview, notify}) => {
+export const ScenesTab: React.FC<Props> = ({timeline, assets, setTimeline, addFiles, status, open, setOpen, hasBrand, editBrand, useBrand, preview, notify}) => {
   const seek = (s: number) => preview.current?.seek(s);
   const {placed} = layout(timeline);
   const scenes = timeline.scenes;
+  // New scenes go before the brand outro.
+  const tail = scenes.filter((s) => s.id === 'brand-outro');
+  const body = scenes.filter((s) => s.id !== 'brand-outro');
   const setScenes = (list: Scene[]) => setTimeline({...timeline, scenes: list});
   const newId = () => { let n = scenes.length + 1; while (scenes.some((s) => s.id === `scene${n}`)) n++; return `scene${n}`; };
   /** Hands out several unused ids in a row, for edits that add more than one scene. */
@@ -124,7 +132,12 @@ export const ScenesTab: React.FC<Props> = ({timeline, assets, setTimeline, addFi
                 <span className="what">{summary(s)}</span>
                 <span className="len">{sceneSeconds(s).toFixed(1)}s</span>
               </button>
-              {isOpen ? (
+              {isOpen && isBrandScene(s) ? (
+                <div className="scene-edit">
+                  <p className="hint">This comes from your brand, so it's the same in every video.</p>
+                  <button className="btn wide" onClick={editBrand}>Edit my brand</button>
+                </div>
+              ) : isOpen ? (
                 <div className="scene-edit">
                   <p className="hint">Starts at {clock(placed[i].start)}</p>
                   {s.type !== 'card' ? (
@@ -174,6 +187,7 @@ export const ScenesTab: React.FC<Props> = ({timeline, assets, setTimeline, addFi
                   {s.overlays.map((o, k) => (
                     <fieldset key={k}>
                       {o.type === 'text' ? <Txt label="Text (**word** adds color)" value={o.text} max={400} required set={(v) => setOverlay(k, {text: v})} /> : null}
+                      {o.type === 'logo' ? <p className="hint">Your logo</p> : null}
                       {o.type === 'stat' ? <div className="grid"><Txt label="Number" value={o.value} max={20} required set={(v) => setOverlay(k, {value: v})} /><Txt label="Label" value={o.label} max={80} set={(v) => setOverlay(k, {label: v})} /></div> : null}
                       {o.type === 'statCard' ? (
                         <>
@@ -229,17 +243,19 @@ export const ScenesTab: React.FC<Props> = ({timeline, assets, setTimeline, addFi
         })}
       </ol>
       <div className="row two">
-        <button className="btn" onClick={() => setScenes([...scenes, {...base(), type: 'card', duration: 3, overlays: [{type: 'text', text: 'New **text**', position: 'center', size: 'xl', style: 'plain', animation: 'pop', at: 0}]}])}>Add card</button>
-        <select className="btn" aria-label="Add a scene from your media" value="" disabled={!visual.length} onChange={(e) => { const a = assets[e.target.value]; if (a) setScenes([...scenes, sceneFor(a)]); }}>
+        <button className="btn" onClick={() => setScenes([...body, {...base(), type: 'card', duration: 3, overlays: [{type: 'text', text: 'New **text**', position: 'center', size: 'xl', style: 'plain', animation: 'pop', at: 0}]}, ...tail])}>Add card</button>
+        <select className="btn" aria-label="Add a scene from your media" value="" disabled={!visual.length} onChange={(e) => { const a = assets[e.target.value]; if (a) setScenes([...body, sceneFor(a), ...tail]); }}>
           <option value="">{visual.length ? 'Add from media' : 'No media yet'}</option>
           {visual.map((a) => <option key={a.id} value={a.id}>{a.id}: {a.name}</option>)}
         </select>
       </div>
 
       <h2>Look</h2>
+      {hasBrand ? <label className="check left"><input type="checkbox" checked={timeline.branded} onChange={(e) => useBrand(e.target.checked)} />Use my brand</label> : null}
+      <button className="btn wide" onClick={editBrand}>{hasBrand ? 'Edit my brand' : 'Set up my brand'}</button>
       <div className="grid">
-        <Pick label="Font" value={timeline.theme.font} options={[['anton', 'Anton'], ['bebas', 'Bebas Neue'], ['inter', 'Inter']]} set={(font) => setTimeline({...timeline, theme: {...timeline.theme, font}})} />
-        <label className="field">Accent color<input type="color" value={timeline.theme.accent} onChange={(e) => setTimeline({...timeline, theme: {...timeline.theme, accent: e.target.value}})} /></label>
+        {timeline.branded ? null : <><Pick label="Font" value={timeline.theme.font} options={[['anton', 'Anton'], ['bebas', 'Bebas Neue'], ['inter', 'Inter']]} set={(font) => setTimeline({...timeline, theme: {...timeline.theme, font}})} />
+        <label className="field">Accent color<input type="color" value={timeline.theme.accent} onChange={(e) => setTimeline({...timeline, theme: {...timeline.theme, accent: e.target.value}})} /></label></>}
         <Pick label="Captions" value={timeline.captions.source} options={timeline.captions.items.length ? [['transcript', 'From transcript'], ['manual', 'Written by AI'], ['off', 'Off']] : [['transcript', 'From transcript'], ['off', 'Off']]} set={(source) => setTimeline({...timeline, captions: {...timeline.captions, source}})} />
         <Pick label="Caption style" value={timeline.captions.style} options={[['bold', 'Bold'], ['box', 'Boxed'], ['clean', 'Clean']]} set={(style) => setTimeline({...timeline, captions: {...timeline.captions, style}})} />
         <Pick label="Caption place" value={timeline.captions.position} options={places} set={(position) => setTimeline({...timeline, captions: {...timeline.captions, position}})} />

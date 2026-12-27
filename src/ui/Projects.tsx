@@ -3,9 +3,9 @@ import {deleteProject, listProjects, type Project} from '../lib/store';
 import {starters} from '../lib/starters';
 import {layout} from '../lib/timing';
 
-type Props = {current: Project; busy: boolean; open: (p: Project) => void; create: (key: string) => void; rename: (t: string) => void; close: () => void};
+type Props = {current: Project; busy: boolean; open: (p: Project) => void; create: (key: string) => void; rename: (t: string) => void; close: () => void; hasBrand: boolean; editBrand: () => void};
 
-export const Projects: React.FC<Props> = ({current, busy, open, create, rename, close}) => {
+export const Projects: React.FC<Props> = ({current, busy, open, create, rename, close, hasBrand, editBrand}) => {
   const ref = useRef<HTMLDialogElement>(null);
   const [list, setList] = useState<Project[]>([]);
   const [name, setName] = useState(current.timeline.title);
@@ -20,6 +20,7 @@ export const Projects: React.FC<Props> = ({current, busy, open, create, rename, 
         <div className="starters">
           {starters.map((s) => <button key={s.key} disabled={busy} onClick={() => create(s.key)}><strong>{s.name}</strong><span>{s.blurb}</span></button>)}
         </div>
+        <button className="btn wide" disabled={busy} onClick={editBrand}>{hasBrand ? 'My brand' : 'Set up my brand'}</button>
         {others.length ? <h2>Your videos</h2> : null}
         <ul className="projects">
           {others.map((p) => (

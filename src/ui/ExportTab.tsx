@@ -1,11 +1,20 @@
-import {useEffect, useRef, useState} from 'react';
-import {checkSupport, exportVideo, type Quality} from '../lib/export';
+import {useEffect, useMemo, useRef, useState} from 'react';
+import type {Logo} from '../lib/brand';
+import {review} from '../lib/review';
+import type {Measure} from '../lib/stack';
+import {checkSupport, exportVideo, loadFonts, type Quality} from '../lib/export';
 import type {ResolvedAsset, Timeline} from '../lib/schema';
 import {layout} from '../lib/timing';
 
-type Props = {timeline: Timeline; assets: Record<string, ResolvedAsset>; busy: boolean; setBusy: (b: boolean) => void};
+type Props = {timeline: Timeline; assets: Record<string, ResolvedAsset>; busy: boolean; setBusy: (b: boolean) => void; logo: Logo | null; show: (scene: string | undefined, at: number) => void; askAi: (request: string) => void};
 
-export const ExportTab: React.FC<Props> = ({timeline, assets, busy, setBusy}) => {
+const pen = document.createElement('canvas').getContext('2d')!;
+const measure: Measure = (text, size, family, weight) => {
+  pen.font = `${weight} ${size}px "${family}"`;
+  return pen.measureText(text).width;
+};
+
+export const ExportTab: React.FC<Props> = ({timeline, assets, busy, setBusy, logo, show, askAi}) => {
   const [quality, setQuality] = useState<Quality>('1080');
   const [issue, setIssue] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
@@ -17,7 +26,11 @@ export const ExportTab: React.FC<Props> = ({timeline, assets, busy, setBusy}) =>
   useEffect(() => () => { if (done) URL.revokeObjectURL(done.url); }, [done]);
   useEffect(() => () => abort.current?.abort(), []);
 
-  const missing = timeline.scenes.filter((s) => s.type !== 'card' && !(s.asset && assets[s.asset]?.url)).length;
+  const [ready, setReady] = useState(false);
+  useEffect(() => { void loadFonts().finally(() => setReady(true)); }, []);
+  const issues = useMemo(() => (ready ? review(timeline, Object.fromEntries(Object.entries(assets).filter(([, a]) => a.url)), logo, measure) : []), [ready, timeline, assets, logo]);
+  const fixes = issues.filter((i) => i.level === 'fix').length;
+  const asks = issues.flatMap((i) => (i.ask ? [i.ask] : []));
   const canShare = !!done && !!navigator.canShare?.({files: [done.file]});
 
   const run = async () => {
@@ -27,7 +40,7 @@ export const ExportTab: React.FC<Props> = ({timeline, assets, busy, setBusy}) =>
     setBusy(true);
     const c = (abort.current = new AbortController());
     try {
-      const file = await exportVideo({timeline, assets, quality, signal: c.signal, onProgress: setProgress});
+      const file = await exportVideo({timeline, assets, logo, quality, signal: c.signal, onProgress: setProgress});
       setDone({file, url: URL.createObjectURL(file), of: timeline});
     } catch (e) {
       if (!c.signal.aborted) {
@@ -46,7 +59,25 @@ export const ExportTab: React.FC<Props> = ({timeline, assets, busy, setBusy}) =>
         <button className="chip" aria-pressed={quality === '720'} disabled={busy} onClick={() => setQuality('720')}>720 × 1280, faster</button>
       </div>
       {issue ? <div className="notice bad" role="alert"><span>{issue}</span></div> : null}
-      {missing ? <div className="notice"><span>{missing === 1 ? '1 scene still needs' : `${missing} scenes still need`} a photo or clip. Placeholders will show in the video.</span></div> : null}
+      {ready && !busy ? (
+        <section className="review">
+          <h2>{fixes ? `${fixes} ${fixes === 1 ? 'thing' : 'things'} to fix first` : issues.length ? 'Ready, with suggestions' : 'No problems found'}</h2>
+          {issues.length ? (
+            <ul>
+              {issues.map((x, i) => (
+                <li key={i} className={x.level}>
+                  <button disabled={x.at === undefined} onClick={() => show(x.scene, x.at ?? 0)}>
+                    <strong>{x.level === 'fix' ? 'Fix' : 'Tip'}</strong>
+                    <span>{x.text}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {asks.length ? <button className="btn wide" onClick={() => askAi(`Fix these problems and change nothing else:\n${asks.map((a) => `- ${a}`).join('\n')}`)}>Ask the AI to fix {asks.length === 1 ? 'this' : `these ${asks.length}`}</button> : null}
+          <p className="hint">This can't see your footage or check facts, so watch it through once yourself.</p>
+        </section>
+      ) : null}
       {busy ? (
         <div className="progress">
           <div className="big-num" role="status">{Math.floor(progress * 100)}%</div>

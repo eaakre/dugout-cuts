@@ -1,10 +1,12 @@
 import {createStore, del, get, set, values} from 'idb-keyval';
+import type {Brand} from './brand';
 import {TimelineSchema, type AssetMeta, type Timeline} from './schema';
 
 export type Project = {id: string; updated: number; timeline: Timeline; assets: AssetMeta[]; request: string; script: string};
 
 const projects = createStore('dugout-projects', 'projects');
 const files = createStore('dugout-files', 'files');
+const brands = createStore('dugout-brand', 'brand');
 const LAST = 'dugout-last';
 
 /** Drafts saved by an older version lack newer settings, so fill in the defaults. */
@@ -19,6 +21,8 @@ export const loadProject = async (id: string) => {
   const p = await get<Project>(id, projects);
   return p && upgrade(p);
 };
+export const loadBrand = () => get<Brand>('brand', brands);
+export const saveBrand = (b: Brand) => set('brand', b, brands);
 export const saveFile = (project: string, asset: string, blob: Blob) => set(`${project}/${asset}`, blob, files);
 export const loadFile = (project: string, asset: string) => get<Blob>(`${project}/${asset}`, files);
 export const deleteFile = (project: string, asset: string) => del(`${project}/${asset}`, files);

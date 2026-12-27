@@ -24,6 +24,7 @@ Overlay is one of ("at" and "duration" are relative to ITS OWN SCENE; leave out 
   { "type":"stat", "value": string, "label"?, "position"?, "countUp"?: boolean, "at"?, "duration"? }
   { "type":"statCard", "title", "subtitle"?, "rows": [ { "label", "value" } ] (1-8), "position"?, "at"?, "duration"? }
   { "type":"lowerThird", "title", "detail"?, "at"?, "duration"? }
+  { "type":"logo", "position"?, "size"?: "s"|"m"|"l", "at"?, "duration"? }   // the user's saved logo
 Drawing is one of ("at"/"duration" work as in overlays; positions are 0-1 fractions of the frame, 0,0 = top left; each draws itself on in 0.4s):
   { "type":"arrow", "x1", "y1", "x2", "y2", "color"?: "#RRGGBB", "at"?, "duration"? }   // the arrowhead is at x2,y2
   { "type":"line", "x1", "y1", "x2", "y2", "color"?, "at"?, "duration"? }
@@ -40,13 +41,15 @@ RULES
 - To freeze a moment at source time T, split that video scene at T and put a "freeze" scene with the same asset, "time": T and the same fit and focus between the two parts.
 - You can't know where things are in the picture. Unless the request or notes say, put new drawings near the center; the user drags them into place. Never move or remove existing drawings unless asked.
 - Don't invent facts, dates or statistics. Use only the ones in the request, the notes, the transcripts or the current timeline.
-- Keep on-screen text short: about 8 words per text overlay. Keep music at 0.1-0.2 under speech.
+- Keep on-screen text short: about 8 words per text overlay. Hold each one at least 0.2s + 0.3s per word, so it can be read.
+- Unless asked otherwise, use plain cuts and at most one other transition style.
+- Slow motion needs frames: keep the clip's fps x "speed" at 24 or more. Keep music at 0.1-0.2 under speech.
 - Change only what the request asks for and keep existing scene ids.`;
 
 const r = (n: number) => Math.round(n * 100) / 100;
 
 const describeAsset = (a: AssetMeta) => {
-  const lines = [`- ${a.id} (${a.kind}${a.kind === 'audio' ? '' : `, ${a.width}x${a.height}`}${a.kind === 'image' ? '' : `, ${r(a.duration)}s`}) file: ${a.name}`];
+  const lines = [`- ${a.id} (${a.kind}${a.kind === 'audio' ? '' : `, ${a.width}x${a.height}`}${a.kind === 'image' ? '' : `, ${r(a.duration)}s`}${a.fps ? `, ${Math.round(a.fps)} fps` : ''}) file: ${a.name}`];
   if (a.note) lines.push(`  note: ${a.note}`);
   if (a.kind === 'video' && !a.hasAudio) lines.push('  no sound');
   if (a.silences.length) lines.push(`  silences: ${a.silences.map(([x, y]) => `${x}-${y}`).join(', ')}`);
@@ -57,6 +60,9 @@ const describeAsset = (a: AssetMeta) => {
   return lines.join('\n');
 };
 
+const BRAND_RULE = `
+- This video uses the user's saved brand. Keep "branded", "theme", "watermark" and the scenes "brand-intro" and "brand-outro" exactly as they are, and leave "background" off cards unless asked for a color.`;
+
 export const buildPrompt = (o: {request: string; script: string; timeline: Timeline; assets: AssetMeta[]}) => {
   const {seconds} = layout(o.timeline);
   return `You are editing a vertical short-form video by rewriting a JSON timeline. My app validates your JSON and renders it.
@@ -64,7 +70,7 @@ export const buildPrompt = (o: {request: string; script: string; timeline: Timel
 MY REQUEST
 ${o.request.trim() || 'Improve the pacing and make it more engaging.'}
 ${o.script.trim() ? `\nSCRIPT\n${o.script.trim()}\n` : ''}
-${RULES}
+${RULES}${o.timeline.branded ? BRAND_RULE : ''}
 
 MEDIA
 ${o.assets.length ? o.assets.map(describeAsset).join('\n') : '(none yet: use card scenes, and "asset": null with a "placeholder" where a photo or clip should go)'}

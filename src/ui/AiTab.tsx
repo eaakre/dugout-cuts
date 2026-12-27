@@ -11,6 +11,7 @@ type Props = {
   assets: Record<string, ResolvedAsset>;
   patch: (p: Partial<Project>) => void;
   setTimeline: (t: Timeline) => void;
+  keepBrand: (t: Timeline) => Timeline;
   notify: (n: {text: string; bad?: boolean}) => void;
   onApplied: () => void;
 };
@@ -30,7 +31,7 @@ const copy = async (text: string) => {
   }
 };
 
-export const AiTab: React.FC<Props> = ({project, assets, patch, setTimeline, notify, onApplied}) => {
+export const AiTab: React.FC<Props> = ({project, assets, patch, setTimeline, keepBrand, notify, onApplied}) => {
   const [reply, setReply] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const [copied, setCopied] = useState('');
@@ -52,11 +53,12 @@ export const AiTab: React.FC<Props> = ({project, assets, patch, setTimeline, not
     const res = readReply(text, assets);
     if (!res.ok) return setErrors(res.errors);
     const before = layout(timeline).seconds;
-    const after = layout(res.timeline).seconds;
+    const next = keepBrand(res.timeline);
+    const after = layout(next).seconds;
     setErrors([]);
     setReply('');
-    setTimeline(res.timeline);
-    notify({text: [`Edit applied: ${before.toFixed(1)}s to ${after.toFixed(1)}s, ${res.timeline.scenes.length} scenes.`, ...res.warnings].join(' '), bad: res.warnings.length > 0});
+    setTimeline(next);
+    notify({text: [`Edit applied: ${before.toFixed(1)}s to ${after.toFixed(1)}s, ${next.scenes.length} scenes.`, ...res.warnings].join(' '), bad: res.warnings.length > 0});
     onApplied();
   };
 

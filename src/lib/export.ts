@@ -1,5 +1,6 @@
 import {canRenderMediaOnWeb, renderMediaOnWeb} from '@remotion/web-renderer';
 import {Short} from '../video/Composition';
+import type {Logo} from './brand';
 import {FPS, HEIGHT, WIDTH, type ResolvedAsset, type Timeline} from './schema';
 import {layout} from './timing';
 
@@ -20,13 +21,13 @@ export const checkSupport = async (q: Quality): Promise<string | null> => {
   return res.issues.filter((i) => i.severity === 'error').map((i) => i.message).join(' ') || 'This device can\'t export at this size.';
 };
 
-export const exportVideo = async (o: {timeline: Timeline; assets: Record<string, ResolvedAsset>; quality: Quality; signal: AbortSignal; onProgress: (p: number) => void}): Promise<File> => {
+export const exportVideo = async (o: {timeline: Timeline; assets: Record<string, ResolvedAsset>; logo: Logo | null; quality: Quality; signal: AbortSignal; onProgress: (p: number) => void}): Promise<File> => {
   await loadFonts();
   const lock = await navigator.wakeLock?.request('screen').catch(() => null);
   try {
     const {getBlob} = await renderMediaOnWeb({
-      composition: {id: 'short', component: Short, durationInFrames: layout(o.timeline).frames, fps: FPS, width: WIDTH, height: HEIGHT, defaultProps: {timeline: o.timeline, assets: o.assets}, calculateMetadata: null},
-      inputProps: {timeline: o.timeline, assets: o.assets},
+      composition: {id: 'short', component: Short, durationInFrames: layout(o.timeline).frames, fps: FPS, width: WIDTH, height: HEIGHT, defaultProps: {timeline: o.timeline, assets: o.assets, logo: o.logo}, calculateMetadata: null},
+      inputProps: {timeline: o.timeline, assets: o.assets, logo: o.logo},
       container: 'mp4',
       videoCodec: 'h264',
       audioCodec: 'aac',

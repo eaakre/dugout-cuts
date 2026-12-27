@@ -2,19 +2,16 @@ import React from 'react';
 import {AbsoluteFill, Easing, Freeze, Img, Sequence, interpolate, spring, useCurrentFrame} from 'remotion';
 import {Audio, Video} from '@remotion/media';
 import {FPS, HEIGHT, WIDTH, type AudioItem, type Drawing, type MediaScene, type Overlay, type ResolvedAsset, type Scene, type Timeline} from '../lib/schema';
+import {isBrandScene, type Logo} from '../lib/brand';
+import {FONTS, GAP, SIDE, TEXT_SIZE, clusters, fitLogo, statSize, topPad} from '../lib/stack';
 import {buildCaptions, countTo, layout, type Placed} from '../lib/timing';
 
 // The web renderer supports a subset of CSS. Avoid filters (not in Safari) and pseudo-elements here.
-export const FONTS = {
-  anton: {fontFamily: 'Anton', fontWeight: 400, scale: 1, lineHeight: 1.18},
-  bebas: {fontFamily: 'Bebas Neue', fontWeight: 400, scale: 1.18, lineHeight: 1.02},
-  inter: {fontFamily: 'Inter', fontWeight: 800, scale: 0.84, lineHeight: 1.15},
-} as const;
-
 type Theme = Timeline['theme'];
-export type CompProps = {timeline: Timeline; assets: Record<string, ResolvedAsset>};
+export type CompProps = {timeline: Timeline; assets: Record<string, ResolvedAsset>; logo: Logo | null};
 
-const SIDE = 80;
+const LogoContext = React.createContext<Logo | null>(null);
+const TopContext = React.createContext(230);
 const clamp = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
 const shadow = '0px 4px 18px rgba(0,0,0,0.55)';
 
@@ -37,6 +34,7 @@ const isLight = (hex: string) => {
 
 const OverlayView: React.FC<{o: Overlay; theme: Theme; sceneFrames: number; instant: boolean}> = ({o, theme, sceneFrames, instant}) => {
   const frame = useCurrentFrame();
+  const logo = React.useContext(LogoContext);
   const from = Math.round(o.at * FPS);
   const end = o.duration === undefined ? sceneFrames : Math.min(sceneFrames, from + Math.round(o.duration * FPS));
   const local = frame - from;
@@ -55,8 +53,10 @@ const OverlayView: React.FC<{o: Overlay; theme: Theme; sceneFrames: number; inst
     maxWidth: WIDTH - SIDE * 2,
   };
 
+  if (o.type === 'logo') return logo ? <div style={wrap}><Img src={logo.src} style={fitLogo(logo, o.size)} /></div> : null;
+
   if (o.type === 'text') {
-    const size = {s: 48, m: 68, l: 96, xl: 136}[o.size] * font.scale;
+    const size = TEXT_SIZE[o.size] * font.scale;
     return (
       <div style={wrap}>
         <div
@@ -81,7 +81,7 @@ const OverlayView: React.FC<{o: Overlay; theme: Theme; sceneFrames: number; inst
 
   if (o.type === 'stat') {
     const p = o.countUp ? interpolate(local, [0, 24], [0, 1], {...clamp, easing: Easing.out(Easing.cubic)}) : 1;
-    const size = Math.min(360, 1500 / Math.max(3, o.value.length)) * font.scale;
+    const size = statSize(o.value, font.scale);
     return (
       <div style={{...wrap, display: 'flex', flexDirection: 'column', alignItems: 'center'}}>
         <div style={{...f, fontSize: size, lineHeight: 1.1, color: theme.accent, textShadow: shadow, whiteSpace: 'nowrap'}}>{countTo(o.value, p)}</div>
@@ -123,23 +123,9 @@ const OverlayView: React.FC<{o: Overlay; theme: Theme; sceneFrames: number; inst
   );
 };
 
-/** Overlays that share a position and overlap in time are stacked, so they never cover each other. */
-const clusters = (list: Overlay[], sceneLen: number) => {
-  const out: {pos: string; start: number; end: number; items: Overlay[]}[] = [];
-  for (const o of [...list].sort((a, b) => a.at - b.at)) {
-    const pos = o.type === 'lowerThird' ? 'bottom' : o.position;
-    const end = o.duration === undefined ? sceneLen : Math.min(sceneLen, o.at + o.duration);
-    const hit = out.find((c) => c.pos === pos && o.at < c.end - 0.01);
-    if (hit) {
-      hit.items.push(o);
-      hit.end = Math.max(hit.end, end);
-    } else out.push({pos, start: o.at, end, items: [o]});
-  }
-  return out;
-};
-
 const Overlays: React.FC<{scene: Scene; frames: number; theme: Theme; captionPos: string | null; first: boolean}> = ({scene, frames, theme, captionPos, first}) => {
   const frame = useCurrentFrame();
+  const top = React.useContext(TopContext);
   return (
     <>
       {clusters(scene.overlays, frames / FPS).map((c, i) => {
@@ -153,9 +139,9 @@ const Overlays: React.FC<{scene: Scene; frames: number; theme: Theme; captionPos
               flexDirection: 'column',
               alignItems: 'center',
               justifyContent: c.pos === 'top' ? 'flex-start' : c.pos === 'bottom' ? 'flex-end' : 'center',
-              paddingTop: c.pos === 'top' ? 230 + pad : 0,
+              paddingTop: c.pos === 'top' ? top + pad : 0,
               paddingBottom: c.pos === 'bottom' ? 400 + pad : c.pos === 'center' ? pad : 0,
-              gap: 34,
+              gap: GAP,
             }}
           >
             {c.items.map((o, j) => <OverlayView key={j} o={o} theme={theme} sceneFrames={frames} instant={first} />)}
@@ -318,7 +304,7 @@ const SceneView: React.FC<{placed: Placed; assets: Record<string, ResolvedAsset>
 
 const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}.%]/gu, '').replace(/\.$/, '');
 
-const Captions: React.FC<CompProps> = ({timeline, assets}) => {
+const Captions: React.FC<Omit<CompProps, 'logo'>> = ({timeline, assets}) => {
   const frame = useCurrentFrame();
   const {captions: c, theme} = timeline;
   const cues = React.useMemo(() => buildCaptions(timeline, assets), [timeline, assets]);
@@ -378,11 +364,17 @@ const Track: React.FC<{a: AudioItem; asset: ResolvedAsset; total: number}> = ({a
   );
 };
 
-export const Short: React.FC<CompProps> = ({timeline, assets}) => {
+export const Short: React.FC<CompProps> = ({timeline, assets, logo}) => {
+  const frame = useCurrentFrame();
   const {placed, frames} = React.useMemo(() => layout(timeline), [timeline]);
   const cues = React.useMemo(() => buildCaptions(timeline, assets), [timeline, assets]);
   const captioned = (p: Placed) => cues.some((c) => c.start * FPS < p.from + p.frames && c.end * FPS > p.from);
+  const now = placed.find((p) => frame >= p.from && frame < p.from + p.frames);
+  const mark = logo && timeline.watermark !== 'off' && now && !isBrandScene(now.scene) ? logo : null;
+  const k = mark ? Math.min(90 / mark.height, 260 / mark.width) : 0;
   return (
+    <LogoContext.Provider value={logo}>
+    <TopContext.Provider value={topPad(timeline)}>
     <AbsoluteFill style={{backgroundColor: timeline.theme.background, overflow: 'hidden'}}>
       {placed.map((p, i) => (
         <Sequence key={p.scene.id} from={p.from} durationInFrames={p.frames} premountFor={i ? FPS : 0}>
@@ -390,7 +382,12 @@ export const Short: React.FC<CompProps> = ({timeline, assets}) => {
         </Sequence>
       ))}
       {timeline.audio.map((a, i) => (assets[a.asset]?.url ? <Track key={i} a={a} asset={assets[a.asset]} total={frames} /> : null))}
+      {mark ? (
+        <Img src={mark.src} style={{position: 'absolute', top: 165, left: timeline.watermark === 'topLeft' ? 60 : WIDTH - 60 - mark.width * k, width: mark.width * k, height: mark.height * k, opacity: 0.85}} />
+      ) : null}
       <Captions timeline={timeline} assets={assets} />
     </AbsoluteFill>
+    </TopContext.Provider>
+    </LogoContext.Provider>
   );
 };
