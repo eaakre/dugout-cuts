@@ -26,6 +26,7 @@ Drafts belong to the device and the web address. They don't sync, and changing t
 - `src/lib/schema.ts`: the timeline format (Zod)
 - `src/lib/bridge.ts`: the AI prompt, reply parsing and checks. Update `RULES` whenever the schema changes.
 - `src/lib/freeze.ts` and `src/ui/DrawHandles.tsx`: freeze frames, and dragging arrows, lines and circles on the preview
+- `src/ui/Timeline.tsx`, `src/ui/StageEdit.tsx` and `src/ui/EditTab.tsx`: the editor (timeline, dragging on the video, tool row). They call the plain functions in `src/lib/edit.ts`.
 - `src/ui/Home.tsx` and `src/lib/cover.ts`: the home screen, with a rendered cover and status for each video
 - `src/lib/brand.ts`: the saved brand, and how it's applied to a video
 - `src/lib/review.ts`: the pre-export check. It measures text with `src/lib/stack.ts`, which the renderer shares.

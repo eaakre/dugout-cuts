@@ -13,6 +13,11 @@ export const GAP = 34;
 export const TEXT_SIZE = {s: 48, m: 68, l: 96, xl: 136};
 export const LOGO_HEIGHT = {s: 160, m: 260, l: 400};
 
+const HOME_Y = {top: 0.2, center: 0.5, bottom: 0.72};
+/** Where a dragged or resized overlay sits, or null when it follows its position slot. */
+export const placeOf = (o: Overlay): {x: number; y: number; scale: number} | null =>
+  o.x === undefined && o.y === undefined && (o.scale ?? 1) === 1 ? null : {x: o.x ?? 0.5, y: o.y ?? HOME_Y[o.type === 'lowerThird' ? 'bottom' : o.position], scale: o.scale ?? 1};
+
 export type Position = 'top' | 'center' | 'bottom';
 export type Cluster = {pos: Position; start: number; end: number; items: Overlay[]};
 export type Measure = (text: string, size: number, family: string, weight: number) => number;
@@ -29,7 +34,7 @@ export const topPad = (t: Pick<Timeline, 'watermark'>) => (t.watermark === 'off'
 /** Overlays that share a position and overlap in time are stacked, so they never cover each other. */
 export const clusters = (list: Overlay[], sceneLen: number): Cluster[] => {
   const out: Cluster[] = [];
-  for (const o of [...list].sort((a, b) => a.at - b.at)) {
+  for (const o of list.filter((q) => !placeOf(q)).sort((a, b) => a.at - b.at)) {
     const pos = o.type === 'lowerThird' ? 'bottom' : o.position;
     const end = o.duration === undefined ? sceneLen : Math.min(sceneLen, o.at + o.duration);
     const hit = out.find((c) => c.pos === pos && o.at < c.end - 0.01);

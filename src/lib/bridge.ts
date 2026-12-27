@@ -25,6 +25,7 @@ Overlay is one of ("at" and "duration" are relative to ITS OWN SCENE; leave out 
   { "type":"statCard", "title", "subtitle"?, "rows": [ { "label", "value" } ] (1-8), "position"?, "at"?, "duration"? }
   { "type":"lowerThird", "title", "detail"?, "at"?, "duration"? }
   { "type":"logo", "position"?, "size"?: "s"|"m"|"l", "at"?, "duration"? }   // the user's saved logo
+  Any overlay may also have "x", "y" (its center, 0-1 fractions of the frame) and "scale" (0.3-3). These override "position". The user sets them by dragging, so keep them unless asked to move or resize something.
 Drawing is one of ("at"/"duration" work as in overlays; positions are 0-1 fractions of the frame, 0,0 = top left; each draws itself on in 0.4s):
   { "type":"arrow", "x1", "y1", "x2", "y2", "color"?: "#RRGGBB", "at"?, "duration"? }   // the arrowhead is at x2,y2
   { "type":"line", "x1", "y1", "x2", "y2", "color"?, "at"?, "duration"? }

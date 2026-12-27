@@ -10,7 +10,9 @@ import {scenesFromAssets} from '../lib/clips';
 import {Preview, type PreviewHandle} from './Preview';
 import {MediaTab} from './MediaTab';
 import {AiTab} from './AiTab';
-import {ScenesTab} from './ScenesTab';
+import {EditTab, type Tool} from './EditTab';
+import {StageEdit} from './StageEdit';
+import type {Sel} from './gesture';
 import {ExportTab} from './ExportTab';
 import {Home} from './Home';
 import {BrandSheet} from './BrandSheet';
@@ -19,7 +21,7 @@ type Tab = 'media' | 'ai' | 'scenes' | 'export';
 const tabs: {id: Tab; label: string; d: string}[] = [
   {id: 'media', label: 'Media', d: 'M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4'},
   {id: 'ai', label: 'Edit with AI', d: 'M4 5h16v11H11l-4 4v-4H4zM8 9h8M8 12h5'},
-  {id: 'scenes', label: 'Scenes', d: 'M4 6h16M4 12h16M4 18h10'},
+  {id: 'scenes', label: 'Edit', d: 'M8 3v18M16 3v18M4 8h16M4 16h16'},
   {id: 'export', label: 'Export', d: 'M12 4v11M7 10l5 5 5-5M5 20h14'},
 ];
 
@@ -46,7 +48,14 @@ export const App: React.FC = () => {
   const [undo, setUndo] = useState<Timeline[]>([]);
   const [notice, setNotice] = useState<{text: string; bad?: boolean} | null>(null);
   const [status, setStatus] = useState('');
-  const [editing, setEditing] = useState<string | null>(null);
+  const [redo, setRedo] = useState<Timeline[]>([]);
+  const [sel, setSel] = useState<Sel>(null);
+  const [tool, setTool] = useState<Tool>(null);
+  const [zoom, setZoom] = useState(44);
+  // While a finger is down only this draft changes. Letting go saves once, so Undo reverses the whole drag.
+  const [draft, setDraft] = useState<Timeline | null>(null);
+  // A quick flick can end before React redraws, so the final position is read from here, not from state.
+  const latest = useRef<Timeline | null>(null);
   const [exporting, setExporting] = useState(false);
   const preview = useRef<PreviewHandle>(null);
   const urlsRef = useRef(urls);
@@ -64,7 +73,11 @@ export const App: React.FC = () => {
     const b = brandRef.current;
     setProject(b && p.timeline.branded ? {...p, timeline: applyBrand(p.timeline, b)} : p);
     setUndo([]);
-    setEditing(null);
+    setRedo([]);
+    setSel(null);
+    setTool(null);
+    latest.current = null;
+    setDraft(null);
     lastId.set(p.id);
     // Gives the phone's Back button somewhere to go: home, rather than out of the app.
     if (!editorOpen()) history.pushState({editor: true}, '');
@@ -138,9 +151,21 @@ export const App: React.FC = () => {
 
   const patch = useCallback((p: Partial<Project>) => setProject((old) => old && {...old, ...p, updated: Date.now()}), []);
   const setTimeline = useCallback((t: Timeline) => {
-    if (project) setUndo((u) => [...u.slice(-29), project.timeline]);
+    if (project) setUndo((u) => [...u.slice(-49), project.timeline]);
+    setRedo([]);
     patch({timeline: t});
   }, [project, patch]);
+
+  const live = useCallback((t: Timeline) => {
+    latest.current = t;
+    setDraft(t);
+  }, []);
+  const commit = useCallback(() => {
+    const t = latest.current;
+    latest.current = null;
+    setDraft(null);
+    if (t && t !== project?.timeline) setTimeline(t);
+  }, [project, setTimeline]);
 
   const assets = useMemo(() => {
     const out: Record<string, ResolvedAsset> = {};
@@ -259,6 +284,7 @@ export const App: React.FC = () => {
     URL.revokeObjectURL(a.url);
     setUrls(({[id]: _gone, ...rest}) => rest);
     setUndo([]);
+    setRedo([]);
     patch({
       assets: project.assets.filter((x) => x.id !== id),
       timeline: {
@@ -270,12 +296,31 @@ export const App: React.FC = () => {
   };
 
   const goto = (t: Tab) => {
+    commit();
     setTab(t);
     document.querySelector('.panel')?.scrollTo(0, 0);
   };
 
+  const shown = draft ?? project.timeline;
+  const alive = (s: Sel): Sel => {
+    if (!s) return null;
+    if (s.kind === 'audio') return shown.audio[s.index] ? s : null;
+    const scene = shown.scenes.find((x) => x.id === s.scene);
+    return !scene ? null : s.kind === 'clip' ? s : (s.kind === 'overlay' ? scene.overlays : scene.drawings)[s.index] ? s : null;
+  };
+  // Undo can remove the thing that was selected.
+  const picked = alive(sel);
+  const pick = (s: Sel) => { setSel(s); };
+  const step = (from: Timeline[], setFrom: typeof setUndo, setTo: typeof setUndo) => {
+    latest.current = null;
+    setDraft(null);
+    setTo((l) => [...l, project.timeline]);
+    setFrom(from.slice(0, -1));
+    patch({timeline: from[from.length - 1]});
+  };
+
   return (
-    <div className="app">
+    <div className={tab === 'scenes' ? 'app editing' : 'app'}>
       <header>
         <button className="home-btn" aria-label="Home" disabled={exporting || !!status} onClick={() => history.back()}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9H4zM10 20v-6h4v6" /></svg>
@@ -294,26 +339,18 @@ export const App: React.FC = () => {
             else e.target.value = project.timeline.title;
           }}
         />
-        <button
-          className="quiet"
-          disabled={!undo.length || exporting}
-          onClick={() => {
-            patch({timeline: undo[undo.length - 1]});
-            setUndo((u) => u.slice(0, -1));
-          }}
-        >
-          Undo
-        </button>
+        <button className="head-btn" aria-label="Undo" disabled={!undo.length || exporting} onClick={() => step(undo, setUndo, setRedo)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5L4 9l4 4M4 9h10a6 6 0 010 12h-3" /></svg></button>
+        <button className="head-btn" aria-label="Redo" disabled={!redo.length || exporting} onClick={() => step(redo, setRedo, setUndo)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5l4 4-4 4M20 9H10a6 6 0 000 12h3" /></svg></button>
       </header>
 
-      <Preview key={project.id} ref={preview} timeline={project.timeline} assets={assets} logo={brand?.logo ?? null} suspended={exporting} editing={tab === 'scenes' ? editing : null} onDraw={(id, drawings) => setTimeline({...project.timeline, scenes: project.timeline.scenes.map((s) => (s.id === id ? {...s, drawings} : s))})} />
+      <Preview key={project.id} ref={preview} timeline={shown} assets={assets} logo={brand?.logo ?? null} suspended={exporting} editing={tab === 'scenes'} steady={tab === 'scenes' && picked?.kind === 'overlay' ? `${picked.scene}|${picked.index}` : undefined} tools={tab === 'scenes' ? <span className="zoom"><button aria-label="Zoom timeline out" onClick={() => setZoom((z) => Math.max(6, z / 1.5))}>−</button><button aria-label="Zoom timeline in" onClick={() => setZoom((z) => Math.min(240, z * 1.5))}>+</button></span> : null} layer={(here, frame) => <StageEdit timeline={shown} assets={assets} here={here} frame={frame} sel={picked} setSel={(s) => { if (JSON.stringify(s) !== JSON.stringify(picked)) setTool(null); pick(s); }} live={live} commit={commit} editText={() => setTool('text')} />} />
 
       <main className="panel">
         {banner}
         {tab === 'media' ? <MediaTab assets={project.assets} urls={urls} status={status} addFiles={addFiles} setAsset={setAsset} removeAsset={removeAsset} notify={setNotice} timeline={project.timeline} setTimeline={setTimeline} /> : null}
         {tab === 'ai' ? <AiTab key={project.id} project={project} assets={assets} patch={patch} setTimeline={setTimeline} keepBrand={(t) => (project.timeline.branded && brand ? applyBrand(t, brand) : t)} notify={setNotice} scriptFirst={scriptFirst} onApplied={() => preview.current?.playFromStart()} /> : null}
-        {tab === 'scenes' ? <ScenesTab timeline={project.timeline} assets={assets} setTimeline={setTimeline} addFiles={addFiles} status={status} open={editing} setOpen={setEditing} hasBrand={!!brand} editBrand={() => setBrandOpen(true)} useBrand={(on) => setTimeline(on && brand ? applyBrand(project.timeline, brand, true) : removeBrand(project.timeline))} preview={preview} notify={setNotice} /> : null}
-        <div className="stackd" hidden={tab !== 'export'}><ExportTab key={project.id} timeline={project.timeline} assets={assets} logo={brand?.logo ?? null} show={(scene, at) => { setEditing(scene ?? null); if (scene) goto('scenes'); preview.current?.seek(at); }} askAi={(request) => { patch({request}); goto('ai'); }} busy={exporting} setBusy={setExporting} /></div>
+        {tab === 'scenes' ? <EditTab key={project.id} projectId={project.id} timeline={shown} assets={assets} status={status} sel={picked} setSel={pick} tool={tool} setTool={setTool} preview={preview} zoom={zoom} setZoom={setZoom} live={live} commit={commit} addFiles={addFiles} notify={setNotice} hasBrand={!!brand} editBrand={() => setBrandOpen(true)} useBrand={(on) => setTimeline(on && brand ? applyBrand(project.timeline, brand, true) : removeBrand(project.timeline))} /> : null}
+        <div className="stackd" hidden={tab !== 'export'}><ExportTab key={project.id} timeline={project.timeline} assets={assets} logo={brand?.logo ?? null} show={(scene, at) => { setSel(scene ? {kind: 'clip', scene} : null); setTool(null); if (scene) goto('scenes'); preview.current?.seek(at); }} askAi={(request) => { patch({request}); goto('ai'); }} busy={exporting} setBusy={setExporting} /></div>
       </main>
 
       <nav>

@@ -1,6 +1,6 @@
 import {isBrandScene, INTRO, type Logo} from './brand';
 import {FPS, HEIGHT, WIDTH, type AssetMeta, type Overlay, type Timeline} from './schema';
-import {clusters, extent, sizeOf, topPad, type Measure} from './stack';
+import {clusters, extent, placeOf, sizeOf, topPad, type Measure} from './stack';
 import {buildCaptions, layout, sceneSeconds} from './timing';
 
 /** "fix" looks wrong to viewers. "tip" is a judgment call. "ask" is what to tell the AI, when the AI can fix it. */
@@ -106,7 +106,13 @@ export const review = (t: Timeline, assets: Record<string, AssetMeta>, logo: Log
     }
 
     const pos = cues.some((c) => c.start * FPS < from + frames && c.end * FPS > from) ? t.captions.position : null;
-    const stacks = clusters(s.overlays.filter((o) => o.at < len), len).map((c) => ({c, box: extent(c, c.items.map((o) => sizeOf(o, t.theme, logo, measure).height), topPad(t), pos)}));
+    const stacks: {c: {start: number; end: number}; box: [number, number]}[] = clusters(s.overlays.filter((o) => o.at < len), len).map((c) => ({c, box: extent(c, c.items.map((o) => sizeOf(o, t.theme, logo, measure).height), topPad(t), pos)}));
+    for (const o of s.overlays) {
+      const spot = o.at < len && placeOf(o);
+      if (!spot) continue;
+      const half = (sizeOf(o, t.theme, logo, measure).height * spot.scale) / 2;
+      stacks.push({c: {start: o.at, end: Math.min(len, o.at + (o.duration ?? len))}, box: [spot.y * HEIGHT - half, spot.y * HEIGHT + half]});
+    }
     const crash = stacks.some((x, m) => stacks.some((y, n) => n > m && x.c.start < y.c.end && y.c.start < x.c.end && x.box[0] < y.box[1] - 12 && y.box[0] < x.box[1] - 12));
     if (crash) add('fix', 'Text overlaps other text in this scene. Move or remove something.', 'the top, center and bottom overlays run into each other; use fewer, smaller or shorter ones.');
     else if (stacks.some((x) => x.box[0] < 100 || x.box[1] > HEIGHT - 340)) add('fix', 'Text runs too close to the top or bottom, where app buttons cover it.', 'there is too much stacked text; use less or make it smaller.');

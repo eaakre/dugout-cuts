@@ -3,13 +3,14 @@ import {AbsoluteFill, Easing, Freeze, Img, Sequence, interpolate, spring, useCur
 import {Audio, Video} from '@remotion/media';
 import {FPS, HEIGHT, WIDTH, type AudioItem, type Drawing, type MediaScene, type Overlay, type ResolvedAsset, type Scene, type Timeline} from '../lib/schema';
 import {isBrandScene, type Logo} from '../lib/brand';
-import {FONTS, GAP, SIDE, TEXT_SIZE, clusters, fitLogo, statSize, topPad} from '../lib/stack';
+import {FONTS, GAP, SIDE, TEXT_SIZE, clusters, fitLogo, placeOf, statSize, topPad} from '../lib/stack';
 import {buildCaptions, countTo, layout, type Placed} from '../lib/timing';
 
 // The web renderer supports a subset of CSS. Avoid filters (not in Safari) and pseudo-elements here.
 type Theme = Timeline['theme'];
-export type CompProps = {timeline: Timeline; assets: Record<string, ResolvedAsset>; logo: Logo | null};
+export type CompProps = {timeline: Timeline; assets: Record<string, ResolvedAsset>; logo: Logo | null; /** The overlay being edited, which skips its animation. Never set for exports. */ steady?: string};
 
+const SteadyContext = React.createContext<string | undefined>(undefined);
 const LogoContext = React.createContext<Logo | null>(null);
 const TopContext = React.createContext(230);
 const clamp = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
@@ -32,9 +33,10 @@ const isLight = (hex: string) => {
   return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 140;
 };
 
-const OverlayView: React.FC<{o: Overlay; theme: Theme; sceneFrames: number; instant: boolean}> = ({o, theme, sceneFrames, instant}) => {
+const OverlayView: React.FC<{o: Overlay; theme: Theme; sceneFrames: number; instant: boolean; tag: string}> = ({o, theme, sceneFrames, instant, tag}) => {
   const frame = useCurrentFrame();
   const logo = React.useContext(LogoContext);
+  const steady = React.useContext(SteadyContext) === tag;
   const from = Math.round(o.at * FPS);
   const end = o.duration === undefined ? sceneFrames : Math.min(sceneFrames, from + Math.round(o.duration * FPS));
   const local = frame - from;
@@ -46,19 +48,19 @@ const OverlayView: React.FC<{o: Overlay; theme: Theme; sceneFrames: number; inst
   const fadeIn = instant && from === 0 ? 1 : interpolate(local, [0, 5], [0, 1], clamp);
   // Only fade out when the overlay leaves before its scene does.
   const fadeOut = end < sceneFrames ? interpolate(frame, [end - 5, end], [1, 0], clamp) : 1;
-  const anim = o.type === 'text' ? o.animation : o.type === 'lowerThird' ? 'slide' : 'pop';
+  const anim = steady ? 'none' : o.type === 'text' ? o.animation : o.type === 'lowerThird' ? 'slide' : 'pop';
   const wrap: React.CSSProperties = {
     opacity: visible ? (anim === 'none' ? 1 : fadeIn * fadeOut) : 0,
     transform: anim === 'pop' ? `scale(${0.82 + 0.18 * enter})` : anim === 'slide' ? `translateY(${(1 - enter) * 70}px)` : undefined,
     maxWidth: WIDTH - SIDE * 2,
   };
 
-  if (o.type === 'logo') return logo ? <div style={wrap}><Img src={logo.src} style={fitLogo(logo, o.size)} /></div> : null;
+  if (o.type === 'logo') return logo ? <div data-ov={tag} style={wrap}><Img src={logo.src} style={fitLogo(logo, o.size)} /></div> : null;
 
   if (o.type === 'text') {
     const size = TEXT_SIZE[o.size] * font.scale;
     return (
-      <div style={wrap}>
+      <div data-ov={tag} style={wrap}>
         <div
           style={{
             ...f,
@@ -83,7 +85,7 @@ const OverlayView: React.FC<{o: Overlay; theme: Theme; sceneFrames: number; inst
     const p = o.countUp ? interpolate(local, [0, 24], [0, 1], {...clamp, easing: Easing.out(Easing.cubic)}) : 1;
     const size = statSize(o.value, font.scale);
     return (
-      <div style={{...wrap, display: 'flex', flexDirection: 'column', alignItems: 'center'}}>
+      <div data-ov={tag} style={{...wrap, display: 'flex', flexDirection: 'column', alignItems: 'center'}}>
         <div style={{...f, fontSize: size, lineHeight: 1.1, color: theme.accent, textShadow: shadow, whiteSpace: 'nowrap'}}>{countTo(o.value, p)}</div>
         {o.label ? <div style={{...f, fontSize: 62 * font.scale, lineHeight: font.lineHeight, color: theme.text, textAlign: 'center', textShadow: shadow}}>{o.label}</div> : null}
       </div>
@@ -92,7 +94,7 @@ const OverlayView: React.FC<{o: Overlay; theme: Theme; sceneFrames: number; inst
 
   if (o.type === 'statCard') {
     return (
-      <div style={{...wrap, width: WIDTH - SIDE * 2, backgroundColor: 'rgba(8,12,14,0.86)', borderRadius: 32, overflow: 'hidden'}}>
+      <div data-ov={tag} style={{...wrap, width: WIDTH - SIDE * 2, backgroundColor: 'rgba(8,12,14,0.86)', borderRadius: 32, overflow: 'hidden'}}>
         <div style={{backgroundColor: theme.accent, padding: '34px 48px'}}>
           <div style={{...f, fontSize: 78 * font.scale, lineHeight: font.lineHeight, color: isLight(theme.accent) ? '#0B0F12' : '#FFFFFF'}}>{o.title}</div>
           {o.subtitle ? <div style={{fontFamily: 'Inter', fontWeight: 600, fontSize: 38, lineHeight: 1.3, color: isLight(theme.accent) ? '#0B0F12' : '#FFFFFF'}}>{o.subtitle}</div> : null}
@@ -113,7 +115,7 @@ const OverlayView: React.FC<{o: Overlay; theme: Theme; sceneFrames: number; inst
   }
 
   return (
-    <div style={{...wrap, width: WIDTH - SIDE * 2, display: 'flex', flexDirection: 'row'}}>
+    <div data-ov={tag} style={{...wrap, width: WIDTH - SIDE * 2, display: 'flex', flexDirection: 'row'}}>
       <div style={{width: 14, backgroundColor: theme.accent}} />
       <div style={{backgroundColor: 'rgba(8,12,14,0.84)', padding: '22px 40px 24px 30px'}}>
         <div style={{...f, fontSize: 66 * font.scale, lineHeight: font.lineHeight, color: '#FFFFFF'}}>{o.title}</div>
@@ -126,8 +128,20 @@ const OverlayView: React.FC<{o: Overlay; theme: Theme; sceneFrames: number; inst
 const Overlays: React.FC<{scene: Scene; frames: number; theme: Theme; captionPos: string | null; first: boolean}> = ({scene, frames, theme, captionPos, first}) => {
   const frame = useCurrentFrame();
   const top = React.useContext(TopContext);
+  // Lets the editor find an overlay on screen. It has no effect on the exported video.
+  const tagOf = (o: Overlay) => `${scene.id}|${scene.overlays.indexOf(o)}`;
   return (
     <>
+      {scene.overlays.map((o, i) => {
+        const spot = placeOf(o);
+        const from = Math.round(o.at * FPS);
+        if (!spot || frame < from || (o.duration !== undefined && frame >= from + Math.round(o.duration * FPS))) return null;
+        return (
+          <AbsoluteFill key={`p${i}`} style={{display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', transform: `translate(${(spot.x - 0.5) * WIDTH}px, ${(spot.y - 0.5) * HEIGHT}px) scale(${spot.scale})`}}>
+            <OverlayView o={o} theme={theme} sceneFrames={frames} instant={first} tag={tagOf(o)} />
+          </AbsoluteFill>
+        );
+      })}
       {clusters(scene.overlays, frames / FPS).map((c, i) => {
         if (frame < Math.round(c.start * FPS) || frame >= Math.round(c.end * FPS)) return null;
         const pad = c.pos === captionPos ? 210 : 0;
@@ -144,7 +158,7 @@ const Overlays: React.FC<{scene: Scene; frames: number; theme: Theme; captionPos
               gap: GAP,
             }}
           >
-            {c.items.map((o, j) => <OverlayView key={j} o={o} theme={theme} sceneFrames={frames} instant={first} />)}
+            {c.items.map((o, j) => <OverlayView key={j} o={o} theme={theme} sceneFrames={frames} instant={first} tag={tagOf(o)} />)}
           </AbsoluteFill>
         );
       })}
@@ -304,7 +318,7 @@ const SceneView: React.FC<{placed: Placed; assets: Record<string, ResolvedAsset>
 
 const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}.%]/gu, '').replace(/\.$/, '');
 
-const Captions: React.FC<Omit<CompProps, 'logo'>> = ({timeline, assets}) => {
+const Captions: React.FC<Omit<CompProps, 'logo' | 'steady'>> = ({timeline, assets}) => {
   const frame = useCurrentFrame();
   const {captions: c, theme} = timeline;
   const cues = React.useMemo(() => buildCaptions(timeline, assets), [timeline, assets]);
@@ -364,7 +378,7 @@ const Track: React.FC<{a: AudioItem; asset: ResolvedAsset; total: number}> = ({a
   );
 };
 
-export const Short: React.FC<CompProps> = ({timeline, assets, logo}) => {
+export const Short: React.FC<CompProps> = ({timeline, assets, logo, steady}) => {
   const frame = useCurrentFrame();
   const {placed, frames} = React.useMemo(() => layout(timeline), [timeline]);
   const cues = React.useMemo(() => buildCaptions(timeline, assets), [timeline, assets]);
@@ -373,6 +387,7 @@ export const Short: React.FC<CompProps> = ({timeline, assets, logo}) => {
   const mark = logo && timeline.watermark !== 'off' && now && !isBrandScene(now.scene) ? logo : null;
   const k = mark ? Math.min(90 / mark.height, 260 / mark.width) : 0;
   return (
+    <SteadyContext.Provider value={steady}>
     <LogoContext.Provider value={logo}>
     <TopContext.Provider value={topPad(timeline)}>
     <AbsoluteFill style={{backgroundColor: timeline.theme.background, overflow: 'hidden'}}>
@@ -389,5 +404,6 @@ export const Short: React.FC<CompProps> = ({timeline, assets, logo}) => {
     </AbsoluteFill>
     </TopContext.Provider>
     </LogoContext.Provider>
+    </SteadyContext.Provider>
   );
 };

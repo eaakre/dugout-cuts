@@ -14,6 +14,13 @@ const timing = {
   duration: z.number().positive().max(600).optional(),
 };
 
+/** Set when the user drags or resizes an overlay: its center as fractions of the frame, and a size multiplier. */
+const placing = {
+  x: z.number().min(0).max(1).optional(),
+  y: z.number().min(0).max(1).optional(),
+  scale: z.number().min(0.3).max(3).optional(),
+};
+
 const TextOverlay = z.object({
   type: z.literal('text'),
   text: z.string().min(1).max(400),
@@ -21,6 +28,7 @@ const TextOverlay = z.object({
   size: z.enum(['s', 'm', 'l', 'xl']).default('l'),
   style: z.enum(['plain', 'box', 'outline']).default('plain'),
   animation: z.enum(['none', 'fade', 'pop', 'slide']).default('pop'),
+  ...placing,
   ...timing,
 });
 const StatOverlay = z.object({
@@ -29,6 +37,7 @@ const StatOverlay = z.object({
   label: z.string().max(80).default(''),
   position: position.default('center'),
   countUp: z.boolean().default(true),
+  ...placing,
   ...timing,
 });
 const StatCardOverlay = z.object({
@@ -37,18 +46,21 @@ const StatCardOverlay = z.object({
   subtitle: z.string().max(80).default(''),
   rows: z.array(z.object({label: z.string().max(40), value: z.string().max(20)})).min(1).max(8),
   position: position.default('center'),
+  ...placing,
   ...timing,
 });
 const LowerThird = z.object({
   type: z.literal('lowerThird'),
   title: z.string().min(1).max(60),
   detail: z.string().max(80).default(''),
+  ...placing,
   ...timing,
 });
 const LogoOverlay = z.object({
   type: z.literal('logo'),
   position: position.default('center'),
   size: z.enum(['s', 'm', 'l']).default('m'),
+  ...placing,
   ...timing,
 });
 export const OverlaySchema = z.discriminatedUnion('type', [TextOverlay, StatOverlay, StatCardOverlay, LowerThird, LogoOverlay]);
